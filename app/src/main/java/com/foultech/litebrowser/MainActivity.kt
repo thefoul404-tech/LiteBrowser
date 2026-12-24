@@ -1,0 +1,205 @@
+package com.foultech.litebrowser
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+
+class MainActivity : Activity() {
+    private lateinit var webView: WebView
+    private lateinit var addressBar: EditText
+    private lateinit var progressBar: ProgressBar
+    private lateinit var backButton: Button
+    private lateinit var forwardButton: Button
+
+    private val pageBackground = Color.rgb(247, 248, 250)
+    private val accent = Color.rgb(35, 91, 145)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = pageBackground
+        window.navigationBarColor = Color.WHITE
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pageBackground)
+        }
+
+        val addressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(8))
+        }
+
+        addressBar = EditText(this).apply {
+            hint = "Cari atau masukkan alamat"
+            singleLine = true
+            textSize = 14f
+            setTextColor(Color.rgb(30, 35, 42))
+            setHintTextColor(Color.GRAY)
+            setPadding(dp(14), 0, dp(10), 0)
+            imeOptions = EditorInfo.IME_ACTION_GO
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setBackgroundColor(Color.WHITE)
+            setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_GO ||
+                    event?.keyCode == KeyEvent.KEYCODE_ENTER) {
+                    navigateFromAddress()
+                    true
+                } else false
+            }
+        }
+        addressRow.addView(addressBar, LinearLayout.LayoutParams(0, dp(46), 1f))
+
+        val goButton = makeButton("Buka") { navigateFromAddress() }.apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(accent)
+        }
+        val goParams = LinearLayout.LayoutParams(dp(64), dp(46))
+        goParams.marginStart = dp(8)
+        addressRow.addView(goButton, goParams)
+        root.addView(addressRow)
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+        }
+        root.addView(progressBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(3)
+        ))
+
+        val navRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(3), dp(8), dp(5))
+        }
+        backButton = makeButton("‹") { if (webView.canGoBack()) webView.goBack() }
+        forwardButton = makeButton("›") { if (webView.canGoForward()) webView.goForward() }
+        val reloadButton = makeButton("⟳") { webView.reload() }
+        listOf(backButton, forwardButton, reloadButton).forEach {
+            navRow.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f))
+        }
+        root.addView(navRow)
+
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.WHITE)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadsImagesAutomatically = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(false)
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.setSupportZoom(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean = false
+
+                override fun onPageStarted(
+                    view: WebView?, url: String?, favicon: android.graphics.Bitmap?
+                ) {
+                    addressBar.setText(url.orEmpty())
+                    updateNavigationButtons()
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    addressBar.setText(url.orEmpty())
+                    updateNavigationButtons()
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    progressBar.progress = newProgress
+                    progressBar.visibility =
+                        if (newProgress in 1..99) View.VISIBLE else View.GONE
+                }
+            }
+        }
+        root.addView(webView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        setContentView(root)
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState)
+        } else {
+            webView.loadUrl("https://www.google.com")
+        }
+        updateNavigationButtons()
+    }
+
+    private fun navigateFromAddress() {
+        val raw = addressBar.text.toString().trim()
+        if (raw.isEmpty()) return
+        val target = when {
+            raw.contains(" ") ->
+                "https://www.google.com/search?q=${Uri.encode(raw)}"
+            raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
+            raw.contains(".") -> "https://$raw"
+            else -> "https://www.google.com/search?q=${Uri.encode(raw)}"
+        }
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(addressBar.windowToken, 0)
+        webView.loadUrl(target)
+        addressBar.clearFocus()
+    }
+
+    private fun makeButton(label: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            textSize = 14f
+            isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD
+            setOnClickListener { action() }
+        }
+
+    private fun updateNavigationButtons() {
+        if (!::webView.isInitialized) return
+        backButton.isEnabled = webView.canGoBack()
+        forwardButton.isEnabled = webView.canGoForward()
+        backButton.alpha = if (backButton.isEnabled) 1f else 0.4f
+        forwardButton.alpha = if (forwardButton.isEnabled) 1f else 0.4f
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::webView.isInitialized) webView.saveState(outState)
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+}
