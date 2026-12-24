@@ -132,7 +132,6 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, 0)
         }
         navRow.addView(hideNavButton, LinearLayout.LayoutParams(dp(36), dp(40)))
-        root.addView(navRow)
 
         showNavButton = makeButton(">") {
             navRow.visibility = View.VISIBLE
@@ -202,6 +201,13 @@ class MainActivity : Activity() {
             gravity = Gravity.BOTTOM or Gravity.END
             setMargins(0, 0, dp(16), dp(16))
         }
+        val navOverlayParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+        }
+        webContainer.addView(navRow, navOverlayParams)
         webContainer.addView(showNavButton, floatingButtonParams)
         root.addView(webContainer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
