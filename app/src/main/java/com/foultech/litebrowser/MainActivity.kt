@@ -40,6 +40,16 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pageBackground)
+            // Keep browser controls clear of Android system bars, including edge-to-edge devices.
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    view.paddingLeft,
+                    insets.systemWindowInsetTop,
+                    view.paddingRight,
+                    insets.systemWindowInsetBottom
+                )
+                insets
+            }
         }
 
         val addressRow = LinearLayout(this).apply {
@@ -90,13 +100,13 @@ class MainActivity : Activity() {
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(3), dp(8), dp(5))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         backButton = makeButton("‹") { if (webView.canGoBack()) webView.goBack() }
         forwardButton = makeButton("›") { if (webView.canGoForward()) webView.goForward() }
         val reloadButton = makeButton("⟳") { webView.reload() }
         listOf(backButton, forwardButton, reloadButton).forEach {
-            navRow.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f))
+            navRow.addView(it, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
         root.addView(navRow)
 
@@ -145,6 +155,7 @@ class MainActivity : Activity() {
         ))
 
         setContentView(root)
+        root.requestApplyInsets()
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
