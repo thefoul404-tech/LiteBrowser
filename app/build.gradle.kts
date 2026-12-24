@@ -66,6 +66,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        // Work around an upstream Lifecycle lint detector crash with Kotlin 2.4.0.
+        // All other lint checks remain enabled.
+        disable += "NullSafeMutableLiveData"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
