@@ -29,6 +29,9 @@ android {
         applicationId = "com.foultech.litebrowser"
         minSdk = 24
         targetSdk = 35
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         versionCode = 3
         versionName = "0.3.0"
     }
