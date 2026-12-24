@@ -2,6 +2,7 @@ package com.foultech.litebrowser
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -13,6 +14,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.browser.customtabs.CustomTabsIntent
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -170,7 +172,21 @@ class MainActivity : Activity() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
-                ): Boolean = false
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    // Google account authentication is not supported reliably inside embedded WebViews.
+                    // Open only Google's account-authentication host in the user's browser.
+                    if (uri.scheme.equals("https", ignoreCase = true) &&
+                        uri.host.equals("accounts.google.com", ignoreCase = true)) {
+                        try {
+                            CustomTabsIntent.Builder().build().launchUrl(this@MainActivity, uri)
+                        } catch (_: Exception) {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        }
+                        return true
+                    }
+                    return false
+                }
 
                 override fun onPageStarted(
                     view: WebView?, url: String?, favicon: android.graphics.Bitmap?
