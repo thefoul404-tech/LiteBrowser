@@ -97,6 +97,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(3)
         ))
 
+        lateinit var showNavButton: Button
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -131,7 +132,7 @@ class MainActivity : Activity() {
         navRow.addView(hideNavButton, LinearLayout.LayoutParams(dp(36), dp(40)))
         root.addView(navRow)
 
-        val showNavButton = makeButton("⌄") {
+        showNavButton = makeButton("⌄") {
             navRow.visibility = View.VISIBLE
             showNavButton.visibility = View.GONE
         }.apply {
