@@ -12,6 +12,8 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+
+    geckoImplementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
 }
 
 kotlin {
@@ -28,8 +30,20 @@ android {
         applicationId = "com.foultech.litebrowser"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
+    }
+
+    flavorDimensions += "engine"
+    productFlavors {
+        create("webview") {
+            dimension = "engine"
+        }
+        create("gecko") {
+            dimension = "engine"
+            applicationIdSuffix = ".gecko"
+            versionNameSuffix = "-gecko-test"
+        }
     }
 
     signingConfigs {
@@ -53,4 +67,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
