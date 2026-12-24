@@ -30,6 +30,8 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
+    private lateinit var webContainer: FrameLayout
+    private var authPopup: WebView? = null
 
     private val pageBackground = Color.rgb(247, 248, 250)
     private val accent = Color.rgb(35, 91, 145)
@@ -154,15 +156,15 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
 
+        webContainer = FrameLayout(this)
         webView = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
-            // Allow user-initiated sign-in popups; with multiple windows disabled, WebView routes them
-            // through the current WebView so the Google-auth URL interceptor can handle the redirect.
+            // Let WebChromeClient capture target=_blank / window.open authentication popups.
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.setSupportMultipleWindows(false)
+            settings.setSupportMultipleWindows(true)
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -181,7 +183,7 @@ class MainActivity : Activity() {
                     if (uri.scheme.equals("https", ignoreCase = true) &&
                         uri.host.equals("accounts.google.com", ignoreCase = true)) {
                         try {
-                            CustomTabsIntent.Builder().build().launchUrl(this@MainActivity, uri)
+                            openGoogleAuth(uri)
                         } catch (_: Exception) {
                             startActivity(Intent(Intent.ACTION_VIEW, uri))
                         }
@@ -208,9 +210,66 @@ class MainActivity : Activity() {
                     progressBar.visibility =
                         if (newProgress in 1..99) View.VISIBLE else View.GONE
                 }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val message = resultMsg ?: return false
+                    if (!isUserGesture) return false
+
+                    authPopup?.let { oldPopup ->
+                        webContainer.removeView(oldPopup)
+                        oldPopup.destroy()
+                    }
+
+                    val popup = WebView(this@MainActivity).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.setSupportMultipleWindows(true)
+                        alpha = 0f
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        isClickable = false
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                popupView: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val uri = request?.url ?: return false
+                                if (uri.scheme.equals("https", ignoreCase = true) &&
+                                    uri.host.equals("accounts.google.com", ignoreCase = true)) {
+                                    openGoogleAuth(uri)
+                                    webContainer.post { closeAuthPopup() }
+                                    return true
+                                }
+                                return false
+                            }
+                        }
+                    }
+                    authPopup = popup
+                    webContainer.addView(popup, FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    ))
+
+                    val transport = message.obj as? WebView.WebViewTransport ?: run {
+                        closeAuthPopup()
+                        return false
+                    }
+                    transport.webView = popup
+                    message.sendToTarget()
+                    return true
+                }
+
+                override fun onCloseWindow(window: WebView?) {
+                    if (window === authPopup) closeAuthPopup()
+                }
             }
         }
-        val webContainer = FrameLayout(this)
         webContainer.addView(webView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -239,6 +298,23 @@ class MainActivity : Activity() {
             webView.loadUrl("https://www.google.com")
         }
         updateNavigationButtons()
+    }
+
+    private fun openGoogleAuth(uri: Uri) {
+        try {
+            CustomTabsIntent.Builder().build().launchUrl(this, uri)
+        } catch (_: Exception) {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        }
+    }
+
+    private fun closeAuthPopup() {
+        authPopup?.let { popup ->
+            webContainer.removeView(popup)
+            popup.stopLoading()
+            popup.destroy()
+        }
+        authPopup = null
     }
 
     private fun navigateFromAddress() {
