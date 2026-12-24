@@ -75,5 +75,5 @@ android {
 
 // Flavor-specific GeckoView engine dependency; declared after product flavors are created.
 dependencies {
-    add("geckoImplementation", "org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
+    add("geckoImplementation", "org.mozilla.geckoview:geckoview-arm64-v8a:143.0.20250908174027")
 }
