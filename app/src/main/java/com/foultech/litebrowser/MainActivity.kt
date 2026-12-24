@@ -432,25 +432,53 @@ class MainActivity : Activity() {
             return
         }
 
+        val names = songs.map { it.second }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Perpustakaan MP3 (${songs.size})")
+            .setItems(names) { _, which ->
+                sendAudioCommand(AudioPlaybackService.ACTION_PLAY_URI, listOf(songs[which].first))
+                Toast.makeText(this, "Memutar: ${songs[which].second}", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Tambah ke playlist") { _, _ ->
+                showAddMp3ToPlaylist(songs)
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun showAddMp3ToPlaylist(songs: List<Pair<Uri, String>>) {
         val selected = BooleanArray(songs.size)
         val names = songs.map { it.second }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Pilih lagu MP3 (${songs.size})")
+            .setTitle("Pilih lagu untuk playlist")
             .setMultiChoiceItems(names, selected) { _, which, checked -> selected[which] = checked }
             .setPositiveButton("Tambahkan") { _, _ ->
                 val chosen = songs.indices.filter { selected[it] }.map { songs[it].first }
                 if (chosen.isNotEmpty()) {
-                    val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
-                        action = AudioPlaybackService.ACTION_ADD_QUEUE
-                        putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(chosen))
-                    }
-                    if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
-                    else startService(serviceIntent)
-                    Toast.makeText(this, "${chosen.size} lagu MP3 ditambahkan ke playlist.", Toast.LENGTH_SHORT).show()
+                    sendAudioCommand(AudioPlaybackService.ACTION_ADD_QUEUE, chosen)
+                    Toast.makeText(this, "${chosen.size} lagu ditambahkan ke playlist.", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    private fun sendAudioCommand(action: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
+            this.action = action
+            if (action == AudioPlaybackService.ACTION_PLAY_URI) {
+                putExtra(AudioPlaybackService.EXTRA_URI, uris.first().toString())
+            } else {
+                putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(uris))
+            }
+        }
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+        } catch (error: Exception) {
+            Toast.makeText(this, "Pemutar musik gagal dijalankan: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showBrowserMenu() {
