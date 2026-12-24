@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -132,26 +134,24 @@ class MainActivity : Activity() {
         navRow.addView(hideNavButton, LinearLayout.LayoutParams(dp(36), dp(40)))
         root.addView(navRow)
 
-        showNavButton = makeButton("⌄") {
+        showNavButton = makeButton(">") {
             navRow.visibility = View.VISIBLE
             showNavButton.visibility = View.GONE
         }.apply {
-            textSize = 16f
-            setTextColor(Color.GRAY)
-            background = null
-            minHeight = dp(28)
-            minimumHeight = dp(28)
-            minWidth = dp(40)
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(accent)
+            }
+            minHeight = dp(44)
+            minimumHeight = dp(44)
+            minWidth = dp(44)
+            minimumWidth = dp(44)
             setPadding(0, 0, 0, 0)
+            elevation = dp(6).toFloat()
             visibility = View.GONE
         }
-        val showNavRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(dp(8), 0, dp(8), 0)
-            addView(showNavButton, LinearLayout.LayoutParams(dp(40), dp(28)))
-        }
-        root.addView(showNavRow)
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
@@ -193,7 +193,17 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(webView, LinearLayout.LayoutParams(
+        val webContainer = FrameLayout(this)
+        webContainer.addView(webView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        val floatingButtonParams = FrameLayout.LayoutParams(dp(44), dp(44)).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setMargins(0, 0, dp(16), dp(16))
+        }
+        webContainer.addView(showNavButton, floatingButtonParams)
+        root.addView(webContainer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
