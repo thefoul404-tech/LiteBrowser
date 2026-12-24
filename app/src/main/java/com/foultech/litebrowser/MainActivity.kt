@@ -50,7 +50,7 @@ class MainActivity : Activity() {
 
         addressBar = EditText(this).apply {
             hint = "Cari atau masukkan alamat"
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
             setTextColor(Color.rgb(30, 35, 42))
             setHintTextColor(Color.GRAY)
