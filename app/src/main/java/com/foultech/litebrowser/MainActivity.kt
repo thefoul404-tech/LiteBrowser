@@ -10,20 +10,28 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
-import android.widget.FrameLayout
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import androidx.browser.customtabs.CustomTabsIntent
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.lifecycle.lifecycleScope
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.launch
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
@@ -36,6 +44,15 @@ class MainActivity : Activity() {
 
     private val pageBackground = Color.rgb(247, 248, 250)
     private val accent = Color.rgb(35, 91, 145)
+    private val credentialManager by lazy { CredentialManager.create(this) }
+    private val profilePrefs by lazy {
+        getSharedPreferences("google_profile", Context.MODE_PRIVATE)
+    }
+
+    companion object {
+        private const val WEB_CLIENT_ID =
+            "239542938098-4cj1sbldr8k137g0hdi7kec813id0kuo.apps.googleusercontent.com"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +64,6 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pageBackground)
-            // Keep browser controls clear of Android system bars, including edge-to-edge devices.
             setOnApplyWindowInsetsListener { view, insets ->
                 view.setPadding(
                     view.paddingLeft,
@@ -179,7 +195,6 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
-            // Let WebChromeClient capture target=_blank / window.open authentication popups.
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.setSupportMultipleWindows(true)
             settings.allowFileAccess = false
@@ -195,8 +210,6 @@ class MainActivity : Activity() {
                     request: WebResourceRequest?
                 ): Boolean {
                     val uri = request?.url ?: return false
-                    // Google account authentication is not supported reliably inside embedded WebViews.
-                    // Open only Google's account-authentication host in the user's browser.
                     if (uri.scheme.equals("https", ignoreCase = true) &&
                         uri.host.equals("accounts.google.com", ignoreCase = true)) {
                         try {
@@ -318,15 +331,102 @@ class MainActivity : Activity() {
     }
 
     private fun showProfileDialog() {
-        AlertDialog.Builder(this)
+        val email = profilePrefs.getString("email", null)
+        val name = profilePrefs.getString("name", null)
+        val message = if (email.isNullOrBlank()) {
+            "Belum ada akun Google yang terhubung ke LiteBrowser."
+        } else {
+            "Akun terhubung:\n${name.orEmpty()}\n$email\n\n" +
+                "Koneksi ini digunakan untuk menampilkan identitas profil di LiteBrowser. " +
+                "Ini tidak otomatis membagikan sesi login ke situs web."
+        }
+        val builder = AlertDialog.Builder(this)
             .setTitle("Profil LiteBrowser")
+            .setMessage(message)
+            .setPositiveButton(if (email.isNullOrBlank()) "Hubungkan Google" else "Ganti akun") { _, _ ->
+                connectGoogleAccount()
+            }
+            .setNegativeButton("Tutup", null)
+        if (!email.isNullOrBlank()) {
+            builder.setNeutralButton("Putuskan") { _, _ -> disconnectGoogleAccount() }
+        }
+        builder.show()
+    }
+
+    private fun connectGoogleAccount() {
+        val googleIdOption = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(WEB_CLIENT_ID)
+            .setAutoSelectEnabled(false)
+            .build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(googleIdOption)
+            .build()
+
+        lifecycleScope.launch {
+            try {
+                val result = credentialManager.getCredential(
+                    context = this@MainActivity,
+                    request = request
+                )
+                val credential = result.credential
+                if (credential is CustomCredential &&
+                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                    profilePrefs.edit()
+                        .putString("email", googleCredential.id)
+                        .putString("name", googleCredential.displayName.orEmpty())
+                        .putString("photo", googleCredential.profilePictureUri?.toString().orEmpty())
+                        .apply()
+                    showConnectedProfile(googleCredential)
+                } else {
+                    showAccountError("Google tidak mengembalikan kredensial akun yang dikenali.")
+                }
+            } catch (e: Exception) {
+                showAccountError(
+                    when (e) {
+                        is androidx.credentials.exceptions.GetCredentialCancellationException ->
+                            "Pemilihan akun dibatalkan."
+                        else -> "Tidak dapat menghubungkan akun Google. Periksa koneksi internet dan konfigurasi OAuth, lalu coba lagi.\n\nDetail: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                    }
+                )
+            }
+        }
+    }
+
+    private fun showConnectedProfile(credential: GoogleIdTokenCredential) {
+        AlertDialog.Builder(this)
+            .setTitle("Akun Google terhubung")
             .setMessage(
-                "Belum ada akun Google yang terhubung.\\n\\n" +
-                    "Menu profil sudah tersedia. Pada tahap berikutnya, kita akan " +
-                    "menambahkan proses pemilihan akun Google dan menampilkan " +
-                    "informasi profil setelah mendapat persetujuan."
+                "${credential.displayName.orEmpty()}\n${credential.id}\n\n" +
+                    "Profil berhasil disimpan di perangkat ini."
             )
-            .setPositiveButton("Tutup", null)
+            .setPositiveButton("Selesai", null)
+            .show()
+    }
+
+    private fun disconnectGoogleAccount() {
+        profilePrefs.edit().clear().apply()
+        lifecycleScope.launch {
+            try {
+                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            } catch (_: Exception) {
+                // Local profile is cleared even if provider state cleanup is unavailable.
+            }
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Akun diputuskan")
+                .setMessage("Informasi profil lokal LiteBrowser telah dihapus.")
+                .setPositiveButton("OK", null)
+                .show()
+        }
+    }
+
+    private fun showAccountError(message: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Google Sign-In")
+            .setMessage(message)
+            .setPositiveButton("OK", null)
             .show()
     }
 
