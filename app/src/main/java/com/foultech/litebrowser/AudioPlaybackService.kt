@@ -29,6 +29,8 @@ class AudioPlaybackService : Service() {
     companion object {
         const val ACTION_SET_QUEUE = "com.foultech.litebrowser.SET_AUDIO_QUEUE"
         const val ACTION_ADD_QUEUE = "com.foultech.litebrowser.ADD_AUDIO_QUEUE"
+        const val ACTION_PLAY_URI = "com.foultech.litebrowser.PLAY_AUDIO_URI"
+        const val EXTRA_URI = "audio_uri"
         const val ACTION_PLAY = "com.foultech.litebrowser.AUDIO_PLAY"
         const val ACTION_PAUSE = "com.foultech.litebrowser.AUDIO_PAUSE"
         const val ACTION_NEXT = "com.foultech.litebrowser.AUDIO_NEXT"
@@ -59,7 +61,11 @@ class AudioPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val incomingAction = intent?.action
+        if (incomingAction != ACTION_STOP && incomingAction != null) {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
+        when (incomingAction) {
             ACTION_SET_QUEUE -> {
                 val items = intent.getParcelableArrayListExtra<Uri>(EXTRA_URIS)
                 if (!items.isNullOrEmpty()) {
@@ -67,6 +73,17 @@ class AudioPlaybackService : Service() {
                     queue.addAll(items)
                     currentIndex = 0
                     startForeground(NOTIFICATION_ID, buildNotification())
+                    prepareCurrent()
+                }
+            }
+            ACTION_PLAY_URI -> {
+                val rawUri = intent?.getStringExtra(EXTRA_URI)
+                val uri = rawUri?.let { Uri.parse(it) }
+                if (uri != null) {
+                    queue.clear()
+                    queue.add(uri)
+                    currentIndex = 0
+                    persistQueue()
                     prepareCurrent()
                 }
             }
