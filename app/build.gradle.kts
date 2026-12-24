@@ -2,6 +2,10 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+dependencies {
+    implementation("androidx.browser:browser:1.8.0")
+}
+
 android {
     namespace = "com.foultech.litebrowser"
     compileSdk = 35
