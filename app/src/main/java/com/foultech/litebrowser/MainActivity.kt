@@ -100,15 +100,57 @@ class MainActivity : Activity() {
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(8), 0, dp(8), 0)
         }
         backButton = makeButton("‹") { if (webView.canGoBack()) webView.goBack() }
         forwardButton = makeButton("›") { if (webView.canGoForward()) webView.goForward() }
-        val reloadButton = makeButton("⟳") { webView.reload() }
-        listOf(backButton, forwardButton, reloadButton).forEach {
-            navRow.addView(it, LinearLayout.LayoutParams(0, dp(44), 1f))
+        val reloadButton = makeButton("↻") { webView.reload() }
+        val hideNavButton = makeButton("⌃") {
+            navRow.visibility = View.GONE
+            showNavButton.visibility = View.VISIBLE
         }
+        listOf(backButton, forwardButton, reloadButton).forEach {
+            it.textSize = 22f
+            it.setTextColor(Color.rgb(90, 100, 112))
+            it.background = null
+            it.minHeight = dp(40)
+            it.minimumHeight = dp(40)
+            it.minWidth = 0
+            it.setPadding(0, 0, 0, 0)
+            navRow.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f))
+        }
+        hideNavButton.apply {
+            textSize = 16f
+            setTextColor(Color.GRAY)
+            background = null
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            minWidth = dp(36)
+            setPadding(0, 0, 0, 0)
+        }
+        navRow.addView(hideNavButton, LinearLayout.LayoutParams(dp(36), dp(40)))
         root.addView(navRow)
+
+        val showNavButton = makeButton("⌄") {
+            navRow.visibility = View.VISIBLE
+            showNavButton.visibility = View.GONE
+        }.apply {
+            textSize = 16f
+            setTextColor(Color.GRAY)
+            background = null
+            minHeight = dp(28)
+            minimumHeight = dp(28)
+            minWidth = dp(40)
+            setPadding(0, 0, 0, 0)
+            visibility = View.GONE
+        }
+        val showNavRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
+            addView(showNavButton, LinearLayout.LayoutParams(dp(40), dp(28)))
+        }
+        root.addView(showNavRow)
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
