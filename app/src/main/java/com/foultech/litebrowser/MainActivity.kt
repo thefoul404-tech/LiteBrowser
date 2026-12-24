@@ -1,6 +1,7 @@
 package com.foultech.litebrowser
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -92,6 +93,22 @@ class MainActivity : Activity() {
         val goParams = LinearLayout.LayoutParams(dp(64), dp(46))
         goParams.marginStart = dp(8)
         addressRow.addView(goButton, goParams)
+
+        val profileButton = makeButton("Akun") { showProfileDialog() }.apply {
+            textSize = 12f
+            setTextColor(accent)
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(220, 226, 233))
+            }
+            minWidth = dp(52)
+            minimumWidth = dp(52)
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        val profileParams = LinearLayout.LayoutParams(dp(54), dp(46))
+        profileParams.marginStart = dp(6)
+        addressRow.addView(profileButton, profileParams)
         root.addView(addressRow)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -298,6 +315,19 @@ class MainActivity : Activity() {
             webView.loadUrl("https://www.google.com")
         }
         updateNavigationButtons()
+    }
+
+    private fun showProfileDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Profil LiteBrowser")
+            .setMessage(
+                "Belum ada akun Google yang terhubung.\\n\\n" +
+                    "Menu profil sudah tersedia. Pada tahap berikutnya, kita akan " +
+                    "menambahkan proses pemilihan akun Google dan menampilkan " +
+                    "informasi profil setelah mendapat persetujuan."
+            )
+            .setPositiveButton("Tutup", null)
+            .show()
     }
 
     private fun openGoogleAuth(uri: Uri) {
