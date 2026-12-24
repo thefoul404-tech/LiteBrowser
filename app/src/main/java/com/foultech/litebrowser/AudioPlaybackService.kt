@@ -122,18 +122,29 @@ class AudioPlaybackService : Service() {
         updateSessionState(PlaybackState.STATE_BUFFERING)
         updateNotification()
         player = MediaPlayer().apply {
-            setWakeMode(this@AudioPlaybackService, PowerManager.PARTIAL_WAKE_LOCK)
+            try {
+                setWakeMode(this@AudioPlaybackService, PowerManager.PARTIAL_WAKE_LOCK)
+            } catch (_: SecurityException) {
+                // Playback remains available even if the device denies wake-lock access.
+            }
             setAudioAttributes(
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
             )
-            setOnPreparedListener {
+            setOnPreparedListener { preparedPlayer ->
                 isPreparing = false
-                start()
-                this@AudioPlaybackService.isPlaying = true
-                updateMetadata()
-                updateSessionState(PlaybackState.STATE_PLAYING)
-                updateNotification()
+                try {
+                    preparedPlayer.start()
+                    this@AudioPlaybackService.isPlaying = true
+                    updateMetadata()
+                    updateSessionState(PlaybackState.STATE_PLAYING)
+                    updateNotification()
+                } catch (error: Exception) {
+                    this@AudioPlaybackService.isPlaying = false
+                    updateSessionState(PlaybackState.STATE_ERROR)
+                    android.util.Log.e("LiteBrowserAudio", "Unable to start selected audio", error)
+                    updateNotification()
+                }
             }
             setOnCompletionListener { playNext() }
             setOnErrorListener { _, _, _ ->
@@ -146,9 +157,11 @@ class AudioPlaybackService : Service() {
             try {
                 setDataSource(this@AudioPlaybackService, uri)
                 prepareAsync()
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 isPreparing = false
+                this@AudioPlaybackService.isPlaying = false
                 updateSessionState(PlaybackState.STATE_ERROR)
+                android.util.Log.e("LiteBrowserAudio", "Unable to prepare selected audio: $uri", error)
                 updateNotification()
             }
         }
