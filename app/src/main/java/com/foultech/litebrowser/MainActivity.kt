@@ -58,6 +58,9 @@ class MainActivity : Activity() {
     private val profilePrefs by lazy {
         getSharedPreferences("google_profile", Context.MODE_PRIVATE)
     }
+    private val browserPrefs by lazy {
+        getSharedPreferences("browser_state", Context.MODE_PRIVATE)
+    }
 
     companion object {
         private const val WEB_CLIENT_ID =
@@ -253,11 +256,13 @@ class MainActivity : Activity() {
                 ) {
                     pageTranslated = false
                     addressBar.setText(url.orEmpty())
+                    if (!url.isNullOrBlank()) browserPrefs.edit().putString("last_url", url).apply()
                     updateNavigationButtons()
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     addressBar.setText(url.orEmpty())
+                    if (!url.isNullOrBlank()) browserPrefs.edit().putString("last_url", url).apply()
                     updateNavigationButtons()
                 }
             }
@@ -352,22 +357,31 @@ class MainActivity : Activity() {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
-            webView.loadUrl("https://www.google.com")
+            val lastUrl = browserPrefs.getString("last_url", null)
+            webView.loadUrl(lastUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                ?: "https://www.google.com")
         }
         updateNavigationButtons()
     }
 
     private fun showBrowserMenu() {
-        if (translationInProgress) return
-        val action = if (pageTranslated) {
-            arrayOf("Kembalikan ke bahasa asli")
-        } else {
-            arrayOf("Terjemahkan halaman (Inggris → Indonesia)")
+        val action = when {
+            translationInProgress -> arrayOf("Terjemahan sedang berlangsung…")
+            pageTranslated -> arrayOf("Kembalikan ke bahasa asli")
+            else -> arrayOf("Terjemahkan halaman (Inggris → Indonesia)")
         }
         AlertDialog.Builder(this)
             .setTitle("Menu")
             .setItems(action) { _, _ ->
-                if (pageTranslated) restorePageTranslation() else translateCurrentPage()
+                when {
+                    translationInProgress -> Toast.makeText(
+                        this,
+                        "Terjemahan masih berjalan. Kamu bisa menunggu; tidak perlu memulai ulang aplikasi.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    pageTranslated -> restorePageTranslation()
+                    else -> translateCurrentPage()
+                }
             }
             .show()
     }
@@ -583,6 +597,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::webView.isInitialized) {
+            webView.url?.let { browserPrefs.edit().putString("last_url", it).apply() }
+        }
         activityScope.cancel()
         pageTranslationDialog?.dismiss()
         pageTranslator?.close()
