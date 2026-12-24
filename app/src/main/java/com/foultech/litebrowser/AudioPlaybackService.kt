@@ -45,8 +45,20 @@ class AudioPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        getSharedPreferences("audio_playlist", MODE_PRIVATE).getStringSet("queue", emptySet())?.forEach { raw ->
-            try { queue.add(Uri.parse(raw)) } catch (_: Exception) { }
+        val playlistPrefs = getSharedPreferences("audio_playlist", MODE_PRIVATE)
+        val savedQueue = playlistPrefs.getString("queue_json", null)
+        if (!savedQueue.isNullOrBlank()) {
+            try {
+                val array = org.json.JSONArray(savedQueue)
+                for (i in 0 until array.length()) {
+                    val value = array.optString(i)
+                    if (value.isNotBlank()) queue.add(Uri.parse(value))
+                }
+            } catch (_: Exception) { }
+        } else {
+            playlistPrefs.getStringSet("queue", emptySet())?.forEach { raw ->
+                try { queue.add(Uri.parse(raw)) } catch (_: Exception) { }
+            }
         }
         currentIndex = getSharedPreferences("audio_playlist", MODE_PRIVATE)
             .getInt("current_index", 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
@@ -308,8 +320,10 @@ class AudioPlaybackService : Service() {
     }
 
     private fun persistQueue() {
+        val array = org.json.JSONArray()
+        queue.forEach { array.put(it.toString()) }
         getSharedPreferences("audio_playlist", MODE_PRIVATE).edit()
-            .putStringSet("queue", queue.map { it.toString() }.toSet()).apply()
+            .putString("queue_json", array.toString()).apply()
     }
 
     private fun releasePlayer() {
