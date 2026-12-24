@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var webContainer: FrameLayout
     private var authPopup: WebView? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val audioPickerRequest = 731
 
     private val pageBackground = Color.rgb(247, 248, 250)
     private val accent = Color.rgb(35, 91, 145)
@@ -115,13 +116,18 @@ class MainActivity : Activity() {
         }
         addressRow.addView(addressBar, LinearLayout.LayoutParams(0, dp(46), 1f))
 
-        val goButton = makeButton("Buka") { navigateFromAddress() }.apply {
+        val musicButton = makeButton("♫ Musik") { openAudioPicker() }.apply {
+            textSize = 13f
             setTextColor(Color.WHITE)
-            setBackgroundColor(accent)
+            background = GradientDrawable().apply {
+                setColor(accent)
+                cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(5), 0, dp(5), 0)
         }
-        val goParams = LinearLayout.LayoutParams(dp(64), dp(46))
-        goParams.marginStart = dp(8)
-        addressRow.addView(goButton, goParams)
+        val musicParams = LinearLayout.LayoutParams(dp(76), dp(46))
+        musicParams.marginStart = dp(8)
+        addressRow.addView(musicButton, musicParams)
 
         val profileButton = makeButton("Akun") { showProfileDialog() }.apply {
             textSize = 12f
@@ -362,6 +368,37 @@ class MainActivity : Activity() {
                 ?: "https://www.google.com")
         }
         updateNavigationButtons()
+    }
+
+    private fun openAudioPicker() {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        startActivityForResult(picker, audioPickerRequest)
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != audioPickerRequest || resultCode != RESULT_OK || data == null) return
+        val selected = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri)
+        } ?: data.data?.let { selected.add(it) }
+        if (selected.isEmpty()) return
+        selected.forEach { uri ->
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: Exception) { }
+        }
+        val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
+            action = AudioPlaybackService.ACTION_SET_QUEUE
+            putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(selected))
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
+        else startService(serviceIntent)
+        Toast.makeText(this, "${selected.size} file audio ditambahkan ke pemutar.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showBrowserMenu() {
