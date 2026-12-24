@@ -411,7 +411,7 @@ class MainActivity : Activity() {
 
     private fun disconnectGoogleAccount() {
         profilePrefs.edit().clear().apply()
-        lifecycleScope.launch {
+        activityScope.launch {
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (_: Exception) {
