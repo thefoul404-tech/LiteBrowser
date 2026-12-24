@@ -31,6 +31,7 @@ class AudioPlaybackService : Service() {
         const val ACTION_ADD_QUEUE = "com.foultech.litebrowser.ADD_AUDIO_QUEUE"
         const val ACTION_PLAY_URI = "com.foultech.litebrowser.PLAY_AUDIO_URI"
         const val EXTRA_URI = "audio_uri"
+        const val EXTRA_INDEX = "audio_index"
         const val ACTION_PLAY = "com.foultech.litebrowser.AUDIO_PLAY"
         const val ACTION_PAUSE = "com.foultech.litebrowser.AUDIO_PAUSE"
         const val ACTION_NEXT = "com.foultech.litebrowser.AUDIO_NEXT"
@@ -47,6 +48,8 @@ class AudioPlaybackService : Service() {
         getSharedPreferences("audio_playlist", MODE_PRIVATE).getStringSet("queue", emptySet())?.forEach { raw ->
             try { queue.add(Uri.parse(raw)) } catch (_: Exception) { }
         }
+        currentIndex = getSharedPreferences("audio_playlist", MODE_PRIVATE)
+            .getInt("current_index", 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
         session = MediaSession(this, "LiteBrowserAudio").apply {
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSession.Callback() {
@@ -77,14 +80,23 @@ class AudioPlaybackService : Service() {
                 }
             }
             ACTION_PLAY_URI -> {
-                val rawUri = intent?.getStringExtra(EXTRA_URI)
-                val uri = rawUri?.let { Uri.parse(it) }
-                if (uri != null) {
+                val items = intent?.getParcelableArrayListExtra<Uri>(EXTRA_URIS)
+                if (!items.isNullOrEmpty()) {
                     queue.clear()
-                    queue.add(uri)
-                    currentIndex = 0
+                    queue.addAll(items)
+                    currentIndex = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, queue.lastIndex)
                     persistQueue()
                     prepareCurrent()
+                } else {
+                    val rawUri = intent?.getStringExtra(EXTRA_URI)
+                    val uri = rawUri?.let { Uri.parse(it) }
+                    if (uri != null) {
+                        queue.clear()
+                        queue.add(uri)
+                        currentIndex = 0
+                        persistQueue()
+                        prepareCurrent()
+                    }
                 }
             }
             ACTION_ADD_QUEUE -> {
@@ -194,10 +206,23 @@ class AudioPlaybackService : Service() {
             currentIndex++
             prepareCurrent()
         } else {
-            pause()
-            try { player?.seekTo(0) } catch (_: Exception) {}
+            when (getPlaybackMode()) {
+                1 -> prepareCurrent()
+                2 -> {
+                    currentIndex = 0
+                    prepareCurrent()
+                }
+                else -> {
+                    pause()
+                    try { player?.seekTo(0) } catch (_: Exception) {}
+                }
+            }
         }
     }
+
+    private fun getPlaybackMode(): Int =
+        getSharedPreferences("audio_playlist", MODE_PRIVATE)
+            .getInt("play_mode", 0).coerceIn(0, 2)
 
     private fun playPrevious() {
         if (queue.isEmpty()) return
