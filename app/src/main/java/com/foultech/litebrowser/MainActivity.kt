@@ -159,7 +159,9 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
-            settings.javaScriptCanOpenWindowsAutomatically = false
+            // Allow user-initiated sign-in popups; with multiple windows disabled, WebView routes them
+            // through the current WebView so the Google-auth URL interceptor can handle the redirect.
+            settings.javaScriptCanOpenWindowsAutomatically = true
             settings.setSupportMultipleWindows(false)
             settings.allowFileAccess = false
             settings.allowContentAccess = false
