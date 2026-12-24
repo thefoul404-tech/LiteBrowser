@@ -436,8 +436,12 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Perpustakaan MP3 (${songs.size})")
             .setItems(names) { _, which ->
-                sendAudioCommand(AudioPlaybackService.ACTION_PLAY_URI, listOf(songs[which].first))
+                val allUris = songs.map { it.first }
+                sendAudioCommand(AudioPlaybackService.ACTION_PLAY_URI, allUris, which)
                 Toast.makeText(this, "Memutar: ${songs[which].second}", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Mode putar") { _, _ ->
+                showPlaybackModeDialog()
             }
             .setNeutralButton("Tambah ke playlist") { _, _ ->
                 showAddMp3ToPlaylist(songs)
@@ -463,14 +467,13 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun sendAudioCommand(action: String, uris: List<Uri>) {
+    private fun sendAudioCommand(action: String, uris: List<Uri>, startIndex: Int = 0) {
         if (uris.isEmpty()) return
         val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
             this.action = action
+            putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(uris))
             if (action == AudioPlaybackService.ACTION_PLAY_URI) {
-                putExtra(AudioPlaybackService.EXTRA_URI, uris.first().toString())
-            } else {
-                putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(uris))
+                putExtra(AudioPlaybackService.EXTRA_INDEX, startIndex)
             }
         }
         try {
@@ -479,6 +482,26 @@ class MainActivity : Activity() {
         } catch (error: Exception) {
             Toast.makeText(this, "Pemutar musik gagal dijalankan: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun showPlaybackModeDialog() {
+        val prefs = getSharedPreferences("audio_playlist", Context.MODE_PRIVATE)
+        val current = prefs.getInt("play_mode", 0).coerceIn(0, 2)
+        val modes = arrayOf("Berurutan", "Ulangi satu lagu", "Ulangi semua")
+        AlertDialog.Builder(this)
+            .setTitle("Mode pemutaran")
+            .setSingleChoiceItems(modes, current) { dialog, which ->
+                prefs.edit().putInt("play_mode", which).apply()
+                val message = when (which) {
+                    1 -> "Mode ulangi satu lagu aktif."
+                    2 -> "Mode ulangi semua aktif."
+                    else -> "Mode berurutan aktif."
+                }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
     }
 
     private fun showBrowserMenu() {
