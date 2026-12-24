@@ -13,7 +13,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
-    geckoImplementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
 }
 
 kotlin {
@@ -72,4 +71,9 @@ android {
             useLegacyPackaging = true
         }
     }
+}
+
+// Flavor-specific GeckoView engine dependency; declared after product flavors are created.
+dependencies {
+    add("geckoImplementation", "org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
 }
