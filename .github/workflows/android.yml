@@ -1,8 +1,8 @@
-name: Android Debug APK
+name: Android APK Builds
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "geckoview-test" ]
   workflow_dispatch:
 
 jobs:
@@ -34,17 +34,24 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/litebrowser-release.p12"
 
-      - name: Build signed release APK
+      - name: Build signed release APKs
         env:
           LITEBROWSER_KEYSTORE_FILE: ${{ runner.temp }}/litebrowser-release.p12
           LITEBROWSER_STORE_PASSWORD: ${{ secrets.LITEBROWSER_STORE_PASSWORD }}
           LITEBROWSER_KEY_ALIAS: ${{ secrets.LITEBROWSER_KEY_ALIAS }}
           LITEBROWSER_KEY_PASSWORD: ${{ secrets.LITEBROWSER_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+        run: gradle --no-daemon assembleWebviewRelease assembleGeckoRelease
 
-      - name: Upload signed APK
+      - name: Upload WebView APK
         uses: actions/upload-artifact@v4
         with:
-          name: LiteBrowser-release
-          path: app/build/outputs/apk/release/app-release.apk
+          name: LiteBrowser-WebView-release
+          path: app/build/outputs/apk/webview/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload GeckoView test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiteBrowser-GeckoView-test
+          path: app/build/outputs/apk/gecko/release/*.apk
           if-no-files-found: error
