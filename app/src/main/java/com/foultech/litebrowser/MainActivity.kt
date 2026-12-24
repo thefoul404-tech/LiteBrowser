@@ -1,9 +1,11 @@
 package com.foultech.litebrowser
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -51,7 +53,7 @@ class MainActivity : Activity() {
     private lateinit var webContainer: FrameLayout
     private var authPopup: WebView? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val audioPickerRequest = 731
+    private val audioPermissionRequest = 732
 
     private val pageBackground = Color.rgb(247, 248, 250)
     private val accent = Color.rgb(35, 91, 145)
@@ -371,34 +373,84 @@ class MainActivity : Activity() {
     }
 
     private fun openAudioPicker() {
-        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        val permission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
         }
-        startActivityForResult(picker, audioPickerRequest)
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(permission), audioPermissionRequest)
+            return
+        }
+        showMp3Library()
     }
 
-    @Deprecated("Deprecated in Android API")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != audioPickerRequest || resultCode != RESULT_OK || data == null) return
-        val selected = mutableListOf<Uri>()
-        data.clipData?.let { clip ->
-            for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri)
-        } ?: data.data?.let { selected.add(it) }
-        if (selected.isEmpty()) return
-        selected.forEach { uri ->
-            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            catch (_: Exception) { }
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == audioPermissionRequest) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                showMp3Library()
+            } else {
+                Toast.makeText(this, "Izin akses audio diperlukan untuk menampilkan file MP3.", Toast.LENGTH_LONG).show()
+            }
         }
-        val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
-            action = AudioPlaybackService.ACTION_SET_QUEUE
-            putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(selected))
+    }
+
+    private fun showMp3Library() {
+        val songs = mutableListOf<Pair<Uri, String>>()
+        val collection = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            android.provider.MediaStore.Audio.Media._ID,
+            android.provider.MediaStore.Audio.Media.DISPLAY_NAME
+        )
+        val selection = "(${android.provider.MediaStore.Audio.Media.MIME_TYPE}=? OR ${android.provider.MediaStore.Audio.Media.DISPLAY_NAME} LIKE ?)"
+        val selectionArgs = arrayOf("audio/mpeg", "%.mp3")
+        val sortOrder = "${android.provider.MediaStore.Audio.Media.DISPLAY_NAME} COLLATE NOCASE ASC"
+        try {
+            contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media._ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idColumn)
+                    val name = cursor.getString(nameColumn) ?: "Audio MP3"
+                    songs.add(android.content.ContentUris.withAppendedId(collection, id) to name)
+                }
+            }
+        } catch (error: Exception) {
+            Toast.makeText(this, "Tidak dapat membaca daftar MP3: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            return
         }
-        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
-        else startService(serviceIntent)
-        Toast.makeText(this, "${selected.size} file audio ditambahkan ke pemutar.", Toast.LENGTH_SHORT).show()
+
+        if (songs.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Musik")
+                .setMessage("Tidak ditemukan file MP3 di penyimpanan HP.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        val selected = BooleanArray(songs.size)
+        val names = songs.map { it.second }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Pilih lagu MP3 (${songs.size})")
+            .setMultiChoiceItems(names, selected) { _, which, checked -> selected[which] = checked }
+            .setPositiveButton("Tambahkan") { _, _ ->
+                val chosen = songs.indices.filter { selected[it] }.map { songs[it].first }
+                if (chosen.isNotEmpty()) {
+                    val serviceIntent = Intent(this, AudioPlaybackService::class.java).apply {
+                        action = AudioPlaybackService.ACTION_ADD_QUEUE
+                        putParcelableArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(chosen))
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
+                    else startService(serviceIntent)
+                    Toast.makeText(this, "${chosen.size} lagu MP3 ditambahkan ke playlist.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun showBrowserMenu() {
