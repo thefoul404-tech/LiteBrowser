@@ -23,6 +23,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -42,6 +43,11 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
+    private lateinit var menuButton: Button
+    private var pageTranslated = false
+    private var translationInProgress = false
+    private var pageTranslationDialog: AlertDialog? = null
+    private var pageTranslator: OfflinePageTranslator? = null
     private lateinit var webContainer: FrameLayout
     private var authPopup: WebView? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -129,6 +135,22 @@ class MainActivity : Activity() {
         val profileParams = LinearLayout.LayoutParams(dp(54), dp(46))
         profileParams.marginStart = dp(6)
         addressRow.addView(profileButton, profileParams)
+
+        menuButton = makeButton("⋮") { showBrowserMenu() }.apply {
+            textSize = 23f
+            setTextColor(Color.rgb(65, 75, 88))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(220, 226, 233))
+            }
+            minWidth = dp(42)
+            minimumWidth = dp(42)
+            setPadding(0, 0, 0, 0)
+        }
+        val menuParams = LinearLayout.LayoutParams(dp(42), dp(46))
+        menuParams.marginStart = dp(6)
+        addressRow.addView(menuButton, menuParams)
         root.addView(addressRow)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -229,6 +251,7 @@ class MainActivity : Activity() {
                 override fun onPageStarted(
                     view: WebView?, url: String?, favicon: android.graphics.Bitmap?
                 ) {
+                    pageTranslated = false
                     addressBar.setText(url.orEmpty())
                     updateNavigationButtons()
                 }
@@ -334,6 +357,81 @@ class MainActivity : Activity() {
         updateNavigationButtons()
     }
 
+    private fun showBrowserMenu() {
+        if (translationInProgress) return
+        val action = if (pageTranslated) {
+            arrayOf("Kembalikan ke bahasa asli")
+        } else {
+            arrayOf("Terjemahkan halaman (Inggris → Indonesia)")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Menu")
+            .setItems(action) { _, _ ->
+                if (pageTranslated) restorePageTranslation() else translateCurrentPage()
+            }
+            .show()
+    }
+
+    private fun translateCurrentPage() {
+        if (translationInProgress) return
+        translationInProgress = true
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Terjemahkan halaman")
+            .setMessage(
+                "Menyiapkan model Inggris–Indonesia. Jika baru pertama kali, model sekitar 30 MB akan diunduh melalui Wi-Fi."
+            )
+            .setNegativeButton("Tutup", null)
+            .create()
+        pageTranslationDialog = dialog
+        dialog.show()
+
+        val translator = pageTranslator ?: OfflinePageTranslator().also {
+            pageTranslator = it
+        }
+        translator.translate(
+            webView,
+            onProgress = { completed, total ->
+                if (dialog.isShowing) {
+                    dialog.setMessage("Menerjemahkan bagian teks $completed dari $total…")
+                }
+            },
+            onComplete = { result ->
+                translationInProgress = false
+                if (dialog.isShowing) dialog.dismiss()
+                pageTranslationDialog = null
+                result.onSuccess { count ->
+                    pageTranslated = count > 0
+                    val message = if (count > 0) {
+                        "Halaman berhasil diterjemahkan ke bahasa Indonesia."
+                    } else {
+                        "Tidak ditemukan teks halaman yang dapat diterjemahkan."
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }.onFailure { error ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Terjemahan gagal")
+                        .setMessage(
+                            "LiteBrowser tidak dapat menerjemahkan halaman. Pastikan internet tersedia saat model pertama kali diunduh melalui Wi-Fi, lalu coba lagi.\\n\\n${error.localizedMessage ?: error.javaClass.simpleName}"
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        )
+    }
+
+    private fun restorePageTranslation() {
+        val translator = pageTranslator
+        if (translator == null || !pageTranslated) return
+        translator.restore(webView) { restored ->
+            pageTranslated = false
+            Toast.makeText(
+                this,
+                if (restored) "Bahasa asli halaman dipulihkan." else "Tidak ada teks asli yang dapat dipulihkan.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
     private fun showProfileDialog() {
         val email = profilePrefs.getString("email", null)
         val name = profilePrefs.getString("name", null)
@@ -486,6 +584,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         activityScope.cancel()
+        pageTranslationDialog?.dismiss()
+        pageTranslator?.close()
+        pageTranslator = null
         closeAuthPopup()
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
