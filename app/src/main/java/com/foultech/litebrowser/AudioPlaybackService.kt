@@ -28,6 +28,7 @@ class AudioPlaybackService : Service() {
 
     companion object {
         const val ACTION_SET_QUEUE = "com.foultech.litebrowser.SET_AUDIO_QUEUE"
+        const val ACTION_ADD_QUEUE = "com.foultech.litebrowser.ADD_AUDIO_QUEUE"
         const val ACTION_PLAY = "com.foultech.litebrowser.AUDIO_PLAY"
         const val ACTION_PAUSE = "com.foultech.litebrowser.AUDIO_PAUSE"
         const val ACTION_NEXT = "com.foultech.litebrowser.AUDIO_NEXT"
@@ -41,6 +42,9 @@ class AudioPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        getSharedPreferences("audio_playlist", MODE_PRIVATE).getStringSet("queue", emptySet())?.forEach { raw ->
+            try { queue.add(Uri.parse(raw)) } catch (_: Exception) { }
+        }
         session = MediaSession(this, "LiteBrowserAudio").apply {
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSession.Callback() {
@@ -64,6 +68,21 @@ class AudioPlaybackService : Service() {
                     currentIndex = 0
                     startForeground(NOTIFICATION_ID, buildNotification())
                     prepareCurrent()
+                }
+            }
+            ACTION_ADD_QUEUE -> {
+                val items = intent.getParcelableArrayListExtra<Uri>(EXTRA_URIS)
+                if (!items.isNullOrEmpty()) {
+                    val wasEmpty = queue.isEmpty()
+                    queue.addAll(items)
+                    persistQueue()
+                    if (wasEmpty) {
+                        currentIndex = 0
+                        startForeground(NOTIFICATION_ID, buildNotification())
+                        prepareCurrent()
+                    } else {
+                        updateNotification()
+                    }
                 }
             }
             ACTION_PLAY -> play()
@@ -165,6 +184,8 @@ class AudioPlaybackService : Service() {
 
     private fun stopPlayback() {
         releasePlayer()
+        queue.clear()
+        persistQueue()
         isPlaying = false
         updateSessionState(PlaybackState.STATE_STOPPED)
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
@@ -231,6 +252,11 @@ class AudioPlaybackService : Service() {
         }
     }
 
+    private fun persistQueue() {
+        getSharedPreferences("audio_playlist", MODE_PRIVATE).edit()
+            .putStringSet("queue", queue.map { it.toString() }.toSet()).apply()
+    }
+
     private fun releasePlayer() {
         try { player?.reset() } catch (_: Exception) {}
         try { player?.release() } catch (_: Exception) {}
@@ -238,6 +264,7 @@ class AudioPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        persistQueue()
         releasePlayer()
         session?.isActive = false
         session?.release()
