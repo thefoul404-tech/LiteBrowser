@@ -94,7 +94,7 @@ class AudioPlaybackService : Service() {
             setOnPreparedListener {
                 isPreparing = false
                 start()
-                isPlaying = true
+                this@AudioPlaybackService.isPlaying = true
                 updateMetadata()
                 updateSessionState(PlaybackState.STATE_PLAYING)
                 updateNotification()
@@ -102,7 +102,7 @@ class AudioPlaybackService : Service() {
             setOnCompletionListener { playNext() }
             setOnErrorListener { _, _, _ ->
                 isPreparing = false
-                isPlaying = false
+                this@AudioPlaybackService.isPlaying = false
                 updateSessionState(PlaybackState.STATE_ERROR)
                 updateNotification()
                 true
