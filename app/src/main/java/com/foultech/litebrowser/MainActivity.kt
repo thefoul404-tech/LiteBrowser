@@ -28,9 +28,12 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
-import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class MainActivity : Activity() {
@@ -41,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var forwardButton: Button
     private lateinit var webContainer: FrameLayout
     private var authPopup: WebView? = null
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val pageBackground = Color.rgb(247, 248, 250)
     private val accent = Color.rgb(35, 91, 145)
@@ -363,7 +367,7 @@ class MainActivity : Activity() {
             .addCredentialOption(googleIdOption)
             .build()
 
-        lifecycleScope.launch {
+        activityScope.launch {
             try {
                 val result = credentialManager.getCredential(
                     context = this@MainActivity,
@@ -478,6 +482,13 @@ class MainActivity : Activity() {
         forwardButton.isEnabled = webView.canGoForward()
         backButton.alpha = if (backButton.isEnabled) 1f else 0.4f
         forwardButton.alpha = if (forwardButton.isEnabled) 1f else 0.4f
+    }
+
+    override fun onDestroy() {
+        activityScope.cancel()
+        closeAuthPopup()
+        if (::webView.isInitialized) webView.destroy()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
