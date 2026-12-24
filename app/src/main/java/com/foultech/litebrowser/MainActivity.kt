@@ -411,7 +411,27 @@ class MainActivity : Activity() {
         }
         val names = uris.mapIndexed { index, uri ->
             var name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
-                ?.takeIf { it.isNotBlank() } ?: "Audio ${'
+                ?.takeIf { it.isNotBlank() } ?: "Audio " + (index + 1)
+            try {
+                contentResolver.query(uri, arrayOf(android.provider.MediaStore.Audio.Media.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val col = cursor.getColumnIndex(android.provider.MediaStore.Audio.Media.DISPLAY_NAME)
+                        if (col >= 0) name = cursor.getString(col) ?: name
+                    }
+                }
+            } catch (_: Exception) { }
+            name
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Playlist (" + uris.size + " lagu)")
+            .setItems(names) { _, which ->
+                sendAudioCommand(AudioPlaybackService.ACTION_PLAY_URI, uris, which)
+                Toast.makeText(this, "Memutar: " + names[which], Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Tambah lagu") { _, _ -> openAudioPicker() }
+            .setNegativeButton("Tutup", null).show()
+    }
+
+    private fun openAudioPicker() {
         val permission = if (android.os.Build.VERSION.SDK_INT >= 33) {
             Manifest.permission.READ_MEDIA_AUDIO
         } else {
@@ -436,7 +456,6 @@ class MainActivity : Activity() {
             }
         }
     }
-
     private fun showMp3Library() {
         val songs = mutableListOf<Pair<Uri, String>>()
         val collection = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
