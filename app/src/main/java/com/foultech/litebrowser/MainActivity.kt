@@ -385,23 +385,29 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showPlaylist() {
+    private fun readUserPlaylist(): MutableList<Uri> {
         val prefs = getSharedPreferences("audio_playlist", Context.MODE_PRIVATE)
-        val raw = prefs.getString("queue_json", null)
-        val uris = mutableListOf<Uri>()
-        if (!raw.isNullOrBlank()) {
-            try {
-                val array = org.json.JSONArray(raw)
-                for (i in 0 until array.length()) {
-                    val value = array.optString(i)
-                    if (value.isNotBlank()) uris.add(Uri.parse(value))
-                }
-            } catch (_: Exception) { }
-        } else {
-            prefs.getStringSet("queue", emptySet())?.forEach { value ->
-                try { uris.add(Uri.parse(value)) } catch (_: Exception) { }
+        val raw = prefs.getString("user_playlist_json", null) ?: return mutableListOf()
+        val result = mutableListOf<Uri>()
+        try {
+            val array = org.json.JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val value = array.optString(i)
+                if (value.isNotBlank()) result.add(Uri.parse(value))
             }
-        }
+        } catch (_: Exception) { }
+        return result
+    }
+
+    private fun saveUserPlaylist(uris: List<Uri>) {
+        val array = org.json.JSONArray()
+        uris.forEach { array.put(it.toString()) }
+        getSharedPreferences("audio_playlist", Context.MODE_PRIVATE)
+            .edit().putString("user_playlist_json", array.toString()).apply()
+    }
+
+    private fun showPlaylist() {
+        val uris = readUserPlaylist()
         if (uris.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Playlist")
                 .setMessage("Playlist masih kosong. Tambahkan lagu dari Perpustakaan MP3.")
@@ -428,6 +434,10 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Memutar: " + names[which], Toast.LENGTH_SHORT).show()
             }
             .setPositiveButton("Tambah lagu") { _, _ -> openAudioPicker() }
+            .setNeutralButton("Kosongkan playlist") { _, _ ->
+                saveUserPlaylist(emptyList())
+                Toast.makeText(this, "Playlist dikosongkan.", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("Tutup", null).show()
     }
 
@@ -517,8 +527,13 @@ class MainActivity : Activity() {
             .setPositiveButton("Tambahkan") { _, _ ->
                 val chosen = songs.indices.filter { selected[it] }.map { songs[it].first }
                 if (chosen.isNotEmpty()) {
-                    sendAudioCommand(AudioPlaybackService.ACTION_ADD_QUEUE, chosen)
-                    Toast.makeText(this, "${chosen.size} lagu ditambahkan ke playlist.", Toast.LENGTH_SHORT).show()
+                    val playlist = readUserPlaylist()
+                    val existing = playlist.map { it.toString() }.toMutableSet()
+                    chosen.forEach { uri ->
+                        if (existing.add(uri.toString())) playlist.add(uri)
+                    }
+                    saveUserPlaylist(playlist)
+                    Toast.makeText(this, "${chosen.size} lagu dipilih. Playlist berisi ${playlist.size} lagu.", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Batal", null)
