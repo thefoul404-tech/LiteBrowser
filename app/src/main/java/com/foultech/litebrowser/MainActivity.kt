@@ -430,8 +430,24 @@ class MainActivity : Activity() {
         }.toTypedArray()
         AlertDialog.Builder(this).setTitle("Playlist (" + uris.size + " lagu)")
             .setItems(names) { _, which ->
-                sendAudioCommand(AudioPlaybackService.ACTION_PLAY_URI, uris, which)
-                Toast.makeText(this, "Memutar: " + names[which], Toast.LENGTH_SHORT).show()
+                AlertDialog.Builder(this)
+                    .setTitle(names[which])
+                    .setItems(arrayOf("Putar lagu", "Hapus dari playlist")) { _, action ->
+                        if (action == 0) {
+                            sendAudioCommand(AudioPlaybackService.ACTION_PLAY_URI, uris, which)
+                            Toast.makeText(this, "Memutar: " + names[which], Toast.LENGTH_SHORT).show()
+                        } else {
+                            val updatedPlaylist = readUserPlaylist()
+                            if (which in updatedPlaylist.indices) {
+                                updatedPlaylist.removeAt(which)
+                                saveUserPlaylist(updatedPlaylist)
+                                Toast.makeText(this, "Lagu dihapus dari playlist. File MP3 tetap tersimpan di HP.", Toast.LENGTH_SHORT).show()
+                                showPlaylist()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
             }
             .setPositiveButton("Tambah lagu") { _, _ -> openAudioPicker() }
             .setNeutralButton("Kosongkan playlist") { _, _ ->
