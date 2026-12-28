@@ -22,7 +22,9 @@ class OfflinePageTranslator {
     )
     private val cache = LinkedHashMap<String, String>(256, 0.75f, true)
     private val maxCacheEntries = 1200
-    private val batchSize = 8
+    // Use larger, character-bounded batches to reduce ML Kit call overhead.
+    private val maxBatchNodes = 32
+    private val maxBatchChars = 3500
     private val separator = "\n⟪LITEBROWSER_SEGMENT⟫\n"
 
     fun translate(
@@ -106,8 +108,19 @@ class OfflinePageTranslator {
                         return
                     }
 
-                    val indices = uncached.subList(cursor, minOf(cursor + batchSize, uncached.size)).toList()
-                    cursor += indices.size
+                    val indices = ArrayList<Int>(maxBatchNodes)
+                    var batchChars = 0
+                    while (cursor < uncached.size && indices.size < maxBatchNodes) {
+                        val candidate = uncached[cursor]
+                        val candidateLength = originals[candidate].length
+                        val addedLength = candidateLength + if (indices.isEmpty()) 0 else separator.length
+                        if (indices.isNotEmpty() && batchChars + addedLength > maxBatchChars) break
+                        indices.add(candidate)
+                        batchChars += addedLength
+                        cursor++
+                        // A single unusually long text node is translated on its own.
+                        if (batchChars >= maxBatchChars) break
+                    }
                     val batchText = indices.joinToString(separator) { originals[it] }
                     translator.translate(batchText)
                         .addOnSuccessListener { batchResult ->
