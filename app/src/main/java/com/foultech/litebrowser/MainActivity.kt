@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private lateinit var menuButton: Button
     private var pageTranslated = false
     private var translationInProgress = false
+    private val translationPrefs by lazy { getSharedPreferences("translation_settings", Context.MODE_PRIVATE) }
     private var pageTranslationDialog: AlertDialog? = null
     private var pageTranslator: OfflinePageTranslator? = null
     private lateinit var webContainer: FrameLayout
@@ -272,6 +273,9 @@ class MainActivity : Activity() {
                     addressBar.setText(url.orEmpty())
                     if (!url.isNullOrBlank()) browserPrefs.edit().putString("last_url", url).apply()
                     updateNavigationButtons()
+                    if (translationPrefs.getBoolean("auto_translate", false)) {
+                        webView.postDelayed({ if (!pageTranslated && !translationInProgress && translationPrefs.getBoolean("auto_translate", false)) translateCurrentPage() }, 350)
+                    }
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -594,25 +598,22 @@ class MainActivity : Activity() {
     }
 
     private fun showBrowserMenu() {
-        val action = when {
-            translationInProgress -> arrayOf("Terjemahan sedang berlangsung…")
-            pageTranslated -> arrayOf("Kembalikan ke bahasa asli")
-            else -> arrayOf("Terjemahkan halaman (Inggris → Indonesia)")
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Menu")
-            .setItems(action) { _, _ ->
-                when {
-                    translationInProgress -> Toast.makeText(
-                        this,
-                        "Terjemahan masih berjalan. Kamu bisa menunggu; tidak perlu memulai ulang aplikasi.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    pageTranslated -> restorePageTranslation()
-                    else -> translateCurrentPage()
-                }
+        val autoEnabled = translationPrefs.getBoolean("auto_translate", false)
+        val actions = arrayOf(
+            if (pageTranslated) "Kembalikan ke bahasa asli" else "Terjemahkan halaman",
+            if (autoEnabled) "Matikan terjemahan otomatis" else "Aktifkan terjemahan otomatis"
+        )
+        AlertDialog.Builder(this).setTitle("Terjemahan").setItems(actions) { _, which ->
+            if (which == 0) {
+                if (translationInProgress) return@setItems
+                if (pageTranslated) restorePageTranslation() else translateCurrentPage()
+            } else {
+                val enabled = !autoEnabled
+                translationPrefs.edit().putBoolean("auto_translate", enabled).apply()
+                Toast.makeText(this, if (enabled) "Terjemahan otomatis aktif." else "Terjemahan otomatis dimatikan.", Toast.LENGTH_LONG).show()
+                if (enabled && !pageTranslated && !translationInProgress) translateCurrentPage()
             }
-            .show()
+        }.show()
     }
 
     private fun translateCurrentPage() {
