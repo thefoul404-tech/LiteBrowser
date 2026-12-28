@@ -26,6 +26,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
+import android.widget.TextView
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -50,6 +51,9 @@ class MainActivity : Activity() {
     private var translationInProgress = false
     private val translationPrefs by lazy { getSharedPreferences("translation_settings", Context.MODE_PRIVATE) }
     private var pageTranslationDialog: AlertDialog? = null
+    private lateinit var translationStatusPanel: LinearLayout
+    private lateinit var translationStatusText: TextView
+    private lateinit var translationProgressBar: ProgressBar
     private var pageTranslator: OfflinePageTranslator? = null
     private lateinit var webContainer: FrameLayout
     private var authPopup: WebView? = null
@@ -360,6 +364,45 @@ class MainActivity : Activity() {
         }
         webContainer.addView(navRow, navOverlayParams)
         webContainer.addView(showNavButton, floatingButtonParams)
+
+        translationStatusPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(220, 226, 233))
+            }
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+        }
+        translationStatusText = TextView(this).apply {
+            text = "Menyiapkan terjemahan…"
+            textSize = 13f
+            setTextColor(Color.rgb(45, 55, 68))
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        translationProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = true
+        }
+        translationStatusPanel.addView(translationStatusText, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val translationProgressParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(5)
+        ).apply { topMargin = dp(8) }
+        translationStatusPanel.addView(translationProgressBar, translationProgressParams)
+        val translationPanelParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+            leftMargin = dp(16)
+            rightMargin = dp(16)
+            bottomMargin = dp(58)
+        }
+        webContainer.addView(translationStatusPanel, translationPanelParams)
+
         root.addView(webContainer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
@@ -619,15 +662,9 @@ class MainActivity : Activity() {
     private fun translateCurrentPage() {
         if (translationInProgress) return
         translationInProgress = true
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Terjemahkan halaman")
-            .setMessage(
-                "Menyiapkan model Inggris–Indonesia. Jika baru pertama kali, model sekitar 30 MB akan diunduh melalui Wi-Fi."
-            )
-            .setNegativeButton("Tutup", null)
-            .create()
-        pageTranslationDialog = dialog
-        dialog.show()
+        translationStatusText.text = "Menyiapkan terjemahan…"
+        translationProgressBar.isIndeterminate = true
+        translationStatusPanel.visibility = View.VISIBLE
 
         val translator = pageTranslator ?: OfflinePageTranslator().also {
             pageTranslator = it
@@ -635,14 +672,17 @@ class MainActivity : Activity() {
         translator.translate(
             webView,
             onProgress = { completed, total ->
-                if (dialog.isShowing) {
-                    dialog.setMessage("Menerjemahkan bagian teks $completed dari $total…")
-                }
+                translationProgressBar.isIndeterminate = false
+                translationProgressBar.progress = if (total > 0) {
+                    ((completed * 100f) / total).toInt().coerceIn(0, 100)
+                } else 0
+                translationStatusText.text = "Menerjemahkan teks $completed dari $total…"
             },
             onComplete = { result ->
                 translationInProgress = false
-                if (dialog.isShowing) dialog.dismiss()
-                pageTranslationDialog = null
+                translationStatusPanel.visibility = View.GONE
+                translationProgressBar.isIndeterminate = false
+                translationProgressBar.progress = 0
                 result.onSuccess { count ->
                     pageTranslated = count > 0
                     val message = if (count > 0) {
