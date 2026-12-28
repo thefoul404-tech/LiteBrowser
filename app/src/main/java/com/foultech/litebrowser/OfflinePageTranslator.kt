@@ -10,8 +10,8 @@ import org.json.JSONArray
 import org.json.JSONTokener
 
 /**
- * Translates visible page text nodes from English to Indonesian on-device.
- * The original DOM text nodes are retained so the page can be restored.
+ * Translates visible page text in small batches and reuses translations
+ * already seen during this browser session.
  */
 class OfflinePageTranslator {
     private val translator: Translator = Translation.getClient(
@@ -20,6 +20,10 @@ class OfflinePageTranslator {
             .setTargetLanguage(TranslateLanguage.INDONESIAN)
             .build()
     )
+    private val cache = LinkedHashMap<String, String>(256, 0.75f, true)
+    private val maxCacheEntries = 1200
+    private val batchSize = 8
+    private val separator = "\n⟪LITEBROWSER_SEGMENT⟫\n"
 
     fun translate(
         webView: WebView,
@@ -31,9 +35,7 @@ class OfflinePageTranslator {
             .addOnSuccessListener {
                 extractAndTranslate(webView, onProgress, onComplete)
             }
-            .addOnFailureListener { error ->
-                onComplete(Result.failure(error))
-            }
+            .addOnFailureListener { error -> onComplete(Result.failure(error)) }
     }
 
     private fun extractAndTranslate(
@@ -48,7 +50,7 @@ class OfflinePageTranslator {
               const nodes = [];
               let totalChars = 0;
               let node;
-              while ((node = walker.nextNode()) && nodes.length < 500 && totalChars < 40000) {
+              while ((node = walker.nextNode()) && nodes.length < 900 && totalChars < 60000) {
                 const parent = node.parentElement;
                 if (!parent || parent.closest(excluded) || parent.isContentEditable) continue;
                 if (!parent.getClientRects().length) continue;
@@ -74,11 +76,21 @@ class OfflinePageTranslator {
                     return@evaluateJavascript
                 }
 
+                val originals = ArrayList<String>(count)
                 val translated = arrayOfNulls<String>(count)
-                fun translateNext(index: Int) {
-                    if (index >= count) {
+                val uncached = ArrayList<Int>()
+                for (index in 0 until count) {
+                    val source = sourceTexts.getString(index)
+                    originals.add(source)
+                    val cached = cache[source]
+                    if (cached != null) translated[index] = cached else uncached.add(index)
+                }
+
+                var cursor = 0
+                fun translateNextBatch() {
+                    if (cursor >= uncached.size) {
                         val translatedJson = JSONArray().apply {
-                            translated.forEach { put(it ?: "") }
+                            translated.forEachIndexed { index, value -> put(value ?: originals[index]) }
                         }.toString()
                         val applyScript = """
                             (function(values) {
@@ -90,26 +102,76 @@ class OfflinePageTranslator {
                               return true;
                             })($translatedJson);
                         """.trimIndent()
-                        webView.evaluateJavascript(applyScript) {
-                            onComplete(Result.success(count))
-                        }
+                        webView.evaluateJavascript(applyScript) { onComplete(Result.success(count)) }
                         return
                     }
 
-                    translator.translate(sourceTexts.getString(index))
-                        .addOnSuccessListener { result ->
-                            translated[index] = result
-                            onProgress(index + 1, count)
-                            translateNext(index + 1)
+                    val indices = uncached.subList(cursor, minOf(cursor + batchSize, uncached.size)).toList()
+                    cursor += indices.size
+                    val batchText = indices.joinToString(separator) { originals[it] }
+                    translator.translate(batchText)
+                        .addOnSuccessListener { batchResult ->
+                            val pieces = batchResult.split(separator)
+                            if (pieces.size == indices.size) {
+                                indices.forEachIndexed { position, sourceIndex ->
+                                    val result = pieces[position]
+                                    translated[sourceIndex] = result
+                                    cache[originals[sourceIndex]] = result
+                                }
+                            } else {
+                                // Safe fallback for unusual model output that changes the separator.
+                                translateIndividually(indices, originals, translated) {
+                                    trimCache()
+                                    onProgress(count - uncached.size + cursor, count)
+                                    translateNextBatch()
+                                }
+                                return@addOnSuccessListener
+                            }
+                            trimCache()
+                            onProgress(count - uncached.size + cursor, count)
+                            translateNextBatch()
                         }
-                        .addOnFailureListener { error ->
-                            onComplete(Result.failure(error))
-                        }
+                        .addOnFailureListener { error -> onComplete(Result.failure(error)) }
                 }
-                translateNext(0)
+
+                translateNextBatch()
             } catch (error: Exception) {
                 onComplete(Result.failure(error))
             }
+        }
+    }
+
+    private fun translateIndividually(
+        indices: List<Int>,
+        originals: List<String>,
+        translated: Array<String?>,
+        onComplete: () -> Unit
+    ) {
+        var position = 0
+        fun next() {
+            if (position >= indices.size) {
+                onComplete()
+                return
+            }
+            val index = indices[position++]
+            translator.translate(originals[index])
+                .addOnSuccessListener { result ->
+                    translated[index] = result
+                    cache[originals[index]] = result
+                    next()
+                }
+                .addOnFailureListener { next() }
+        }
+        next()
+    }
+
+    private fun trimCache() {
+        while (cache.size > maxCacheEntries) {
+            val iterator = cache.entries.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            } else break
         }
     }
 
@@ -131,12 +193,11 @@ class OfflinePageTranslator {
               return restored;
             })();
         """.trimIndent()
-        webView.evaluateJavascript(script) { result ->
-            onComplete(result == "true")
-        }
+        webView.evaluateJavascript(script) { result -> onComplete(result == "true") }
     }
 
     fun close() {
         translator.close()
+        cache.clear()
     }
 }
