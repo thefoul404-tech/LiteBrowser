@@ -31,7 +31,7 @@ class OfflinePageTranslator {
         webView: WebView,
         onProgress: (Int, Int) -> Unit,
         onComplete: (Result<Int>) -> Unit,
-        onDiagnostics: (String) -> Unit
+        onDiagnostics: (String) -> Unit = {}
     ) {
         val overallStart = android.os.SystemClock.elapsedRealtime()
         val modelStart = overallStart
