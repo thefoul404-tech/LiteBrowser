@@ -227,7 +227,6 @@ class OfflinePageTranslator {
                 }
 
                 if (batches.isEmpty()) finishTranslation() else launchMoreBatches()
-                translateNextBatch()
             } catch (error: Exception) {
                 onComplete(Result.failure(error))
             }
