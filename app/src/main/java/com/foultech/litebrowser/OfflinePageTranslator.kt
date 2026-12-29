@@ -151,7 +151,7 @@ class OfflinePageTranslator {
                         val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
                         val report = buildString {
                             appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
-                            appendLine("Mode penerjemahan: 2 batch paralel")
+                            appendLine("Mode penerjemahan: 3 batch paralel")
                             appendLine("Teks halaman: $count")
                             appendLine("Cache terpakai: $cacheHits")
                             appendLine("Teks perlu diterjemahkan: ${uncached.size}")
@@ -178,7 +178,7 @@ class OfflinePageTranslator {
                         finishTranslation()
                         return
                     }
-                    while (inFlight < 2 && nextBatchIndex < batches.size) {
+                    while (inFlight < 3 && nextBatchIndex < batches.size) {
                         val batchIndex = nextBatchIndex++
                         val indices = batches[batchIndex]
                         inFlight++
@@ -220,7 +220,7 @@ class OfflinePageTranslator {
                                 val failedBatchMs = android.os.SystemClock.elapsedRealtime() - batchStart
                                 batchDurations[batchIndex] = failedBatchMs
                                 val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
-                                onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nMode: 2 batch paralel\\nGagal pada batch ${batchIndex + 1}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
+                                onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nMode: 3 batch paralel\\nGagal pada batch ${batchIndex + 1}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
                                 onComplete(Result.failure(error))
                             }
                     }
