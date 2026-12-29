@@ -106,99 +106,127 @@ class OfflinePageTranslator {
 
                 val cacheMs = android.os.SystemClock.elapsedRealtime() - cacheStart
                 val cacheHits = count - uncached.size
-                val batchDurations = ArrayList<Long>()
-                var cursor = 0
-                fun translateNextBatch() {
-                    if (cursor >= uncached.size) {
-                        val translatedJson = JSONArray().apply {
-                            translated.forEachIndexed { index, value -> put(value ?: originals[index]) }
-                        }.toString()
-                        val applyScript = """
-                            (function(values) {
-                              const nodes = window.__liteBrowserTranslationNodes || [];
-                              for (let i = 0; i < Math.min(nodes.length, values.length); i++) {
-                                if (nodes[i] && nodes[i].isConnected) nodes[i].nodeValue = values[i];
-                              }
-                              window.__liteBrowserPageTranslated = true;
-                              return true;
-                            })($translatedJson);
-                        """.trimIndent()
-                        val applyStart = android.os.SystemClock.elapsedRealtime()
-                        webView.evaluateJavascript(applyScript) {
-                            val applyMs = android.os.SystemClock.elapsedRealtime() - applyStart
-                            val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
-                            val report = buildString {
-                                appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
-                                appendLine("Teks halaman: $count")
-                                appendLine("Cache terpakai: $cacheHits")
-                                appendLine("Teks perlu diterjemahkan: ${uncached.size}")
-                                appendLine("Jumlah batch: ${batchDurations.size}")
-                                appendLine("Waktu persiapan model: ${modelMs} ms")
-                                appendLine("Waktu ekstraksi teks: ${extractionMs} ms")
-                                appendLine("Waktu pemeriksaan cache: ${cacheMs} ms")
-                                appendLine("Waktu memasukkan hasil: ${applyMs} ms")
-                                appendLine("Waktu total: ${totalMs} ms")
-                                appendLine("")
-                                appendLine("DURASI SETIAP BATCH")
-                                batchDurations.forEachIndexed { index, duration ->
-                                    appendLine("Batch ${index + 1}: ${duration} ms")
-                                }
-                            }
-                            onDiagnostics(report)
-                            onComplete(Result.success(count))
-                        }
-                        return
-                    }
-
+                val batches = ArrayList<List<Int>>()
+                var buildCursor = 0
+                while (buildCursor < uncached.size) {
                     val indices = ArrayList<Int>(maxBatchNodes)
                     var batchChars = 0
-                    while (cursor < uncached.size && indices.size < maxBatchNodes) {
-                        val candidate = uncached[cursor]
+                    while (buildCursor < uncached.size && indices.size < maxBatchNodes) {
+                        val candidate = uncached[buildCursor]
                         val candidateLength = originals[candidate].length
                         val addedLength = candidateLength + if (indices.isEmpty()) 0 else separator.length
                         if (indices.isNotEmpty() && batchChars + addedLength > maxBatchChars) break
                         indices.add(candidate)
                         batchChars += addedLength
-                        cursor++
-                        // A single unusually long text node is translated on its own.
+                        buildCursor++
                         if (batchChars >= maxBatchChars) break
                     }
-                    val batchText = indices.joinToString(separator) { originals[it] }
-                    val batchStart = android.os.SystemClock.elapsedRealtime()
-                    translator.translate(batchText)
-                        .addOnSuccessListener { batchResult ->
-                            val batchMs = android.os.SystemClock.elapsedRealtime() - batchStart
-                            val pieces = batchResult.split(separator)
-                            if (pieces.size == indices.size) {
-                                indices.forEachIndexed { position, sourceIndex ->
-                                    val result = pieces[position]
-                                    translated[sourceIndex] = result
-                                    cache[originals[sourceIndex]] = result
-                                }
-                            } else {
-                                // Safe fallback for unusual model output that changes the separator.
-                                translateIndividually(indices, originals, translated) {
-                                    batchDurations.add(android.os.SystemClock.elapsedRealtime() - batchStart)
-                                    trimCache()
-                                    onProgress(count - uncached.size + cursor, count)
-                                    translateNextBatch()
-                                }
-                                return@addOnSuccessListener
-                            }
-                            batchDurations.add(batchMs)
-                            trimCache()
-                            onProgress(count - uncached.size + cursor, count)
-                            translateNextBatch()
-                        }
-                        .addOnFailureListener { error ->
-                            val failedBatchMs = android.os.SystemClock.elapsedRealtime() - batchStart
-                            batchDurations.add(failedBatchMs)
-                            val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
-                            onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nGagal pada batch ${batchDurations.size}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
-                            onComplete(Result.failure(error))
-                        }
+                    batches.add(indices)
                 }
 
+                val batchDurations = arrayOfNulls<Long>(batches.size)
+                var nextBatchIndex = 0
+                var inFlight = 0
+                var completedBatches = 0
+                var completedTexts = 0
+                var failed = false
+
+                fun finishTranslation() {
+                    val translatedJson = JSONArray().apply {
+                        translated.forEachIndexed { index, value -> put(value ?: originals[index]) }
+                    }.toString()
+                    val applyScript = """
+                        (function(values) {
+                          const nodes = window.__liteBrowserTranslationNodes || [];
+                          for (let i = 0; i < Math.min(nodes.length, values.length); i++) {
+                            if (nodes[i] && nodes[i].isConnected) nodes[i].nodeValue = values[i];
+                          }
+                          window.__liteBrowserPageTranslated = true;
+                          return true;
+                        })($translatedJson);
+                    """.trimIndent()
+                    val applyStart = android.os.SystemClock.elapsedRealtime()
+                    webView.evaluateJavascript(applyScript) {
+                        val applyMs = android.os.SystemClock.elapsedRealtime() - applyStart
+                        val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
+                        val report = buildString {
+                            appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
+                            appendLine("Mode penerjemahan: 2 batch paralel")
+                            appendLine("Teks halaman: $count")
+                            appendLine("Cache terpakai: $cacheHits")
+                            appendLine("Teks perlu diterjemahkan: ${uncached.size}")
+                            appendLine("Jumlah batch: ${batches.size}")
+                            appendLine("Waktu persiapan model: ${modelMs} ms")
+                            appendLine("Waktu ekstraksi teks: ${extractionMs} ms")
+                            appendLine("Waktu pemeriksaan cache: ${cacheMs} ms")
+                            appendLine("Waktu memasukkan hasil: ${applyMs} ms")
+                            appendLine("Waktu total: ${totalMs} ms")
+                            appendLine("")
+                            appendLine("DURASI SETIAP BATCH")
+                            batchDurations.forEachIndexed { index, duration ->
+                                appendLine("Batch ${index + 1}: ${duration ?: 0L} ms")
+                            }
+                        }
+                        onDiagnostics(report)
+                        onComplete(Result.success(count))
+                    }
+                }
+
+                fun launchMoreBatches() {
+                    if (failed) return
+                    if (completedBatches == batches.size) {
+                        finishTranslation()
+                        return
+                    }
+                    while (inFlight < 2 && nextBatchIndex < batches.size) {
+                        val batchIndex = nextBatchIndex++
+                        val indices = batches[batchIndex]
+                        inFlight++
+                        val batchText = indices.joinToString(separator) { originals[it] }
+                        val batchStart = android.os.SystemClock.elapsedRealtime()
+
+                        fun completeBatch(durationMs: Long) {
+                            if (failed) return
+                            batchDurations[batchIndex] = durationMs
+                            inFlight--
+                            completedBatches++
+                            completedTexts += indices.size
+                            trimCache()
+                            onProgress(cacheHits + completedTexts, count)
+                            launchMoreBatches()
+                        }
+
+                        translator.translate(batchText)
+                            .addOnSuccessListener { batchResult ->
+                                val batchMs = android.os.SystemClock.elapsedRealtime() - batchStart
+                                val pieces = batchResult.split(separator)
+                                if (pieces.size == indices.size) {
+                                    indices.forEachIndexed { position, sourceIndex ->
+                                        val result = pieces[position]
+                                        translated[sourceIndex] = result
+                                        cache[originals[sourceIndex]] = result
+                                    }
+                                    completeBatch(batchMs)
+                                } else {
+                                    // Safe fallback for unusual model output that changes the separator.
+                                    translateIndividually(indices, originals, translated) {
+                                        completeBatch(android.os.SystemClock.elapsedRealtime() - batchStart)
+                                    }
+                                }
+                            }
+                            .addOnFailureListener { error ->
+                                if (failed) return@addOnFailureListener
+                                failed = true
+                                val failedBatchMs = android.os.SystemClock.elapsedRealtime() - batchStart
+                                batchDurations[batchIndex] = failedBatchMs
+                                val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
+                                onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nMode: 2 batch paralel\\nGagal pada batch ${batchIndex + 1}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
+                                onComplete(Result.failure(error))
+                            }
+                    }
+                }
+
+                if (batches.isEmpty()) finishTranslation() else launchMoreBatches()
                 translateNextBatch()
             } catch (error: Exception) {
                 onComplete(Result.failure(error))
