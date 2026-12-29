@@ -30,21 +30,33 @@ class OfflinePageTranslator {
     fun translate(
         webView: WebView,
         onProgress: (Int, Int) -> Unit,
-        onComplete: (Result<Int>) -> Unit
+        onComplete: (Result<Int>) -> Unit,
+        onDiagnostics: (String) -> Unit
     ) {
+        val overallStart = android.os.SystemClock.elapsedRealtime()
+        val modelStart = overallStart
         val conditions = DownloadConditions.Builder().requireWifi().build()
         translator.downloadModelIfNeeded(conditions)
             .addOnSuccessListener {
-                extractAndTranslate(webView, onProgress, onComplete)
+                val modelMs = android.os.SystemClock.elapsedRealtime() - modelStart
+                extractAndTranslate(webView, onProgress, onComplete, onDiagnostics, overallStart, modelMs)
             }
-            .addOnFailureListener { error -> onComplete(Result.failure(error)) }
+            .addOnFailureListener { error ->
+                val elapsed = android.os.SystemClock.elapsedRealtime() - overallStart
+                onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nModel: gagal\\nWaktu sebelum gagal: ${elapsed} ms")
+                onComplete(Result.failure(error))
+            }
     }
 
     private fun extractAndTranslate(
         webView: WebView,
         onProgress: (Int, Int) -> Unit,
-        onComplete: (Result<Int>) -> Unit
+        onComplete: (Result<Int>) -> Unit,
+        onDiagnostics: (String) -> Unit,
+        overallStart: Long,
+        modelMs: Long
     ) {
+        val extractionStart = android.os.SystemClock.elapsedRealtime()
         val extractionScript = """
             (function() {
               const excluded = 'SCRIPT,STYLE,NOSCRIPT,TEXTAREA,INPUT,SELECT,OPTION,PRE,CODE,SVG,CANVAS';
@@ -71,13 +83,17 @@ class OfflinePageTranslator {
             try {
                 val encoded = JSONTokener(raw ?: "null").nextValue() as? String
                     ?: throw IllegalStateException("Halaman tidak mengembalikan teks yang bisa diterjemahkan.")
+                val extractionMs = android.os.SystemClock.elapsedRealtime() - extractionStart
                 val sourceTexts = JSONArray(encoded)
                 val count = sourceTexts.length()
                 if (count == 0) {
+                    val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
+                    onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nTeks ditemukan: 0\\nModel: ${modelMs} ms\\nEkstraksi: ${extractionMs} ms\\nTotal: ${totalMs} ms")
                     onComplete(Result.success(0))
                     return@evaluateJavascript
                 }
 
+                val cacheStart = android.os.SystemClock.elapsedRealtime()
                 val originals = ArrayList<String>(count)
                 val translated = arrayOfNulls<String>(count)
                 val uncached = ArrayList<Int>()
@@ -88,6 +104,9 @@ class OfflinePageTranslator {
                     if (cached != null) translated[index] = cached else uncached.add(index)
                 }
 
+                val cacheMs = android.os.SystemClock.elapsedRealtime() - cacheStart
+                val cacheHits = count - uncached.size
+                val batchDurations = ArrayList<Long>()
                 var cursor = 0
                 fun translateNextBatch() {
                     if (cursor >= uncached.size) {
@@ -104,7 +123,30 @@ class OfflinePageTranslator {
                               return true;
                             })($translatedJson);
                         """.trimIndent()
-                        webView.evaluateJavascript(applyScript) { onComplete(Result.success(count)) }
+                        val applyStart = android.os.SystemClock.elapsedRealtime()
+                        webView.evaluateJavascript(applyScript) {
+                            val applyMs = android.os.SystemClock.elapsedRealtime() - applyStart
+                            val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
+                            val report = buildString {
+                                appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
+                                appendLine("Teks halaman: $count")
+                                appendLine("Cache terpakai: $cacheHits")
+                                appendLine("Teks perlu diterjemahkan: ${uncached.size}")
+                                appendLine("Jumlah batch: ${batchDurations.size}")
+                                appendLine("Waktu persiapan model: ${modelMs} ms")
+                                appendLine("Waktu ekstraksi teks: ${extractionMs} ms")
+                                appendLine("Waktu pemeriksaan cache: ${cacheMs} ms")
+                                appendLine("Waktu memasukkan hasil: ${applyMs} ms")
+                                appendLine("Waktu total: ${totalMs} ms")
+                                appendLine("")
+                                appendLine("DURASI SETIAP BATCH")
+                                batchDurations.forEachIndexed { index, duration ->
+                                    appendLine("Batch ${index + 1}: ${duration} ms")
+                                }
+                            }
+                            onDiagnostics(report)
+                            onComplete(Result.success(count))
+                        }
                         return
                     }
 
@@ -122,8 +164,10 @@ class OfflinePageTranslator {
                         if (batchChars >= maxBatchChars) break
                     }
                     val batchText = indices.joinToString(separator) { originals[it] }
+                    val batchStart = android.os.SystemClock.elapsedRealtime()
                     translator.translate(batchText)
                         .addOnSuccessListener { batchResult ->
+                            val batchMs = android.os.SystemClock.elapsedRealtime() - batchStart
                             val pieces = batchResult.split(separator)
                             if (pieces.size == indices.size) {
                                 indices.forEachIndexed { position, sourceIndex ->
@@ -134,17 +178,25 @@ class OfflinePageTranslator {
                             } else {
                                 // Safe fallback for unusual model output that changes the separator.
                                 translateIndividually(indices, originals, translated) {
+                                    batchDurations.add(android.os.SystemClock.elapsedRealtime() - batchStart)
                                     trimCache()
                                     onProgress(count - uncached.size + cursor, count)
                                     translateNextBatch()
                                 }
                                 return@addOnSuccessListener
                             }
+                            batchDurations.add(batchMs)
                             trimCache()
                             onProgress(count - uncached.size + cursor, count)
                             translateNextBatch()
                         }
-                        .addOnFailureListener { error -> onComplete(Result.failure(error)) }
+                        .addOnFailureListener { error ->
+                            val failedBatchMs = android.os.SystemClock.elapsedRealtime() - batchStart
+                            batchDurations.add(failedBatchMs)
+                            val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
+                            onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nGagal pada batch ${batchDurations.size}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
+                            onComplete(Result.failure(error))
+                        }
                 }
 
                 translateNextBatch()
