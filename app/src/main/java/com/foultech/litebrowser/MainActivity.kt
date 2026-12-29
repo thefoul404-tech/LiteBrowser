@@ -669,6 +669,7 @@ class MainActivity : Activity() {
         val translator = pageTranslator ?: OfflinePageTranslator().also {
             pageTranslator = it
         }
+        var diagnosticReport = "Laporan diagnostik belum tersedia."
         translator.translate(
             webView,
             onProgress = { completed, total ->
@@ -691,16 +692,22 @@ class MainActivity : Activity() {
                         "Tidak ditemukan teks halaman yang dapat diterjemahkan."
                     }
                     Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    AlertDialog.Builder(this)
+                        .setTitle("Diagnostik terjemahan")
+                        .setMessage(diagnosticReport)
+                        .setPositiveButton("Tutup", null)
+                        .show()
                 }.onFailure { error ->
                     AlertDialog.Builder(this)
                         .setTitle("Terjemahan gagal")
                         .setMessage(
-                            "LiteBrowser tidak dapat menerjemahkan halaman. Pastikan internet tersedia saat model pertama kali diunduh melalui Wi-Fi, lalu coba lagi.\\n\\n${error.localizedMessage ?: error.javaClass.simpleName}"
+                            "LiteBrowser tidak dapat menerjemahkan halaman. Pastikan internet tersedia saat model pertama kali diunduh melalui Wi-Fi, lalu coba lagi.\\n\\n${error.localizedMessage ?: error.javaClass.simpleName}\\n\\n$diagnosticReport"
                         )
                         .setPositiveButton("OK", null)
                         .show()
                 }
-            }
+            },
+            onDiagnostics = { report -> diagnosticReport = report }
         )
     }
 
