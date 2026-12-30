@@ -151,7 +151,7 @@ class OfflinePageTranslator {
                         val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
                         val report = buildString {
                             appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
-                            appendLine("Mode penerjemahan: 4 batch paralel")
+                            appendLine("Mode penerjemahan: 3 batch paralel")
                             appendLine("Teks halaman: $count")
                             appendLine("Cache terpakai: $cacheHits")
                             appendLine("Teks perlu diterjemahkan: ${uncached.size}")
@@ -178,7 +178,7 @@ class OfflinePageTranslator {
                         finishTranslation()
                         return
                     }
-                    while (inFlight < 4 && nextBatchIndex < batches.size) {
+                    while (inFlight < 3 && nextBatchIndex < batches.size) {
                         val batchIndex = nextBatchIndex++
                         val indices = batches[batchIndex]
                         inFlight++
@@ -202,7 +202,7 @@ class OfflinePageTranslator {
                                 val pieces = batchResult.split(separator)
                                 if (pieces.size == indices.size) {
                                     indices.forEachIndexed { position, sourceIndex ->
-                                        val result = pieces[position]
+                                        val result = preserveBoundaryWhitespace(originals[sourceIndex], pieces[position])
                                         translated[sourceIndex] = result
                                         cache[originals[sourceIndex]] = result
                                     }
@@ -220,7 +220,7 @@ class OfflinePageTranslator {
                                 val failedBatchMs = android.os.SystemClock.elapsedRealtime() - batchStart
                                 batchDurations[batchIndex] = failedBatchMs
                                 val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
-                                onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nMode: 4 batch paralel\\nGagal pada batch ${batchIndex + 1}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
+                                onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nMode: 3 batch paralel\\nGagal pada batch ${batchIndex + 1}\\nDurasi batch gagal: ${failedBatchMs} ms\\nTotal sebelum gagal: ${totalMs} ms")
                                 onComplete(Result.failure(error))
                             }
                     }
@@ -248,13 +248,25 @@ class OfflinePageTranslator {
             val index = indices[position++]
             translator.translate(originals[index])
                 .addOnSuccessListener { result ->
-                    translated[index] = result
-                    cache[originals[index]] = result
+                    val preserved = preserveBoundaryWhitespace(originals[index], result)
+                    translated[index] = preserved
+                    cache[originals[index]] = preserved
                     next()
                 }
                 .addOnFailureListener { next() }
         }
         next()
+    }
+
+    /**
+     * ML Kit may omit whitespace at the edges of a translated text node.
+     * Keep the exact leading/trailing whitespace from the source node so
+     * adjacent inline elements (for example, bold labels) remain separated.
+     */
+    private fun preserveBoundaryWhitespace(source: String, translatedText: String): String {
+        val leading = source.takeWhile { it.isWhitespace() }
+        val trailing = source.takeLastWhile { it.isWhitespace() }
+        return leading + translatedText.trim() + trailing
     }
 
     private fun trimCache() {
