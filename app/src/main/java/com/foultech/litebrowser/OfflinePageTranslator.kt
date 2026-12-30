@@ -60,19 +60,44 @@ class OfflinePageTranslator {
         val extractionScript = """
             (function() {
               const excluded = 'SCRIPT,STYLE,NOSCRIPT,TEXTAREA,INPUT,SELECT,OPTION,PRE,CODE,SVG,CANVAS';
-              const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
               const nodes = [];
+              const visitedDocuments = new Set();
               let totalChars = 0;
-              let node;
-              while ((node = walker.nextNode()) && nodes.length < 900 && totalChars < 60000) {
-                const parent = node.parentElement;
-                if (!parent || parent.closest(excluded) || parent.isContentEditable) continue;
-                if (!parent.getClientRects().length) continue;
-                const value = node.nodeValue || '';
-                if (value.trim().length < 2) continue;
-                nodes.push(node);
-                totalChars += value.length;
+
+              function collectFromDocument(doc) {
+                if (!doc || visitedDocuments.has(doc) || nodes.length >= 900 || totalChars >= 60000) return;
+                visitedDocuments.add(doc);
+
+                try {
+                  const walker = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = walker.nextNode()) && nodes.length < 900 && totalChars < 60000) {
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest(excluded) || parent.isContentEditable) continue;
+                    if (!parent.getClientRects().length) continue;
+                    const value = node.nodeValue || '';
+                    if (value.trim().length < 2) continue;
+                    nodes.push(node);
+                    totalChars += value.length;
+                  }
+
+                  // Same-origin iframe documents can be inspected. Cross-origin
+                  // frames are intentionally skipped by the browser security policy.
+                  const frames = doc.querySelectorAll('iframe');
+                  for (const frame of frames) {
+                    if (nodes.length >= 900 || totalChars >= 60000) break;
+                    try {
+                      if (frame.contentDocument) collectFromDocument(frame.contentDocument);
+                    } catch (_) {
+                      // Ignore inaccessible cross-origin frames.
+                    }
+                  }
+                } catch (_) {
+                  // A frame may navigate or become inaccessible during extraction.
+                }
               }
+
+              collectFromDocument(document);
               window.__liteBrowserTranslationNodes = nodes;
               window.__liteBrowserTranslationOriginals = nodes.map(n => n.nodeValue);
               return JSON.stringify(nodes.map(n => n.nodeValue));
