@@ -62,7 +62,47 @@ class OfflinePageTranslator {
               const excluded = 'SCRIPT,STYLE,NOSCRIPT,TEXTAREA,INPUT,SELECT,OPTION,PRE,CODE,SVG,CANVAS';
               const nodes = [];
               const visitedDocuments = new Set();
+              const visitedShadowRoots = new Set();
               let totalChars = 0;
+              let shadowRootCount = 0;
+              let shadowTextNodeCount = 0;
+              let shadowVisibleTextNodeCount = 0;
+              let shadowExcludedTextNodeCount = 0;
+              let shadowHiddenTextNodeCount = 0;
+              let shadowShortTextNodeCount = 0;
+
+              function inspectShadowRoot(root) {
+                if (!root || visitedShadowRoots.has(root)) return;
+                visitedShadowRoots.add(root);
+                shadowRootCount++;
+                try {
+                  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = walker.nextNode())) {
+                    shadowTextNodeCount++;
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest(excluded) || parent.isContentEditable) {
+                      shadowExcludedTextNodeCount++;
+                      continue;
+                    }
+                    if (!parent.getClientRects().length) {
+                      shadowHiddenTextNodeCount++;
+                      continue;
+                    }
+                    if ((node.nodeValue || '').trim().length < 2) {
+                      shadowShortTextNodeCount++;
+                      continue;
+                    }
+                    shadowVisibleTextNodeCount++;
+                  }
+                  const elements = root.querySelectorAll('*');
+                  for (const element of elements) {
+                    if (element.shadowRoot) inspectShadowRoot(element.shadowRoot);
+                  }
+                } catch (_) {
+                  // Ignore roots that become unavailable during inspection.
+                }
+              }
 
               function collectFromDocument(doc) {
                 if (!doc || visitedDocuments.has(doc) || nodes.length >= 900 || totalChars >= 60000) return;
@@ -83,6 +123,11 @@ class OfflinePageTranslator {
 
                   // Same-origin iframe documents can be inspected. Cross-origin
                   // frames are intentionally skipped by the browser security policy.
+                  const elements = doc.querySelectorAll('*');
+                  for (const element of elements) {
+                    if (element.shadowRoot) inspectShadowRoot(element.shadowRoot);
+                  }
+
                   const frames = doc.querySelectorAll('iframe');
                   for (const frame of frames) {
                     if (nodes.length >= 900 || totalChars >= 60000) break;
@@ -100,7 +145,16 @@ class OfflinePageTranslator {
               collectFromDocument(document);
               window.__liteBrowserTranslationNodes = nodes;
               window.__liteBrowserTranslationOriginals = nodes.map(n => n.nodeValue);
-              return JSON.stringify(nodes.map(n => n.nodeValue));
+              return JSON.stringify({
+                texts: nodes.map(n => n.nodeValue),
+                shadowRootCount: shadowRootCount,
+                shadowTextNodeCount: shadowTextNodeCount,
+                shadowVisibleTextNodeCount: shadowVisibleTextNodeCount,
+                shadowExcludedTextNodeCount: shadowExcludedTextNodeCount,
+                shadowHiddenTextNodeCount: shadowHiddenTextNodeCount,
+                shadowShortTextNodeCount: shadowShortTextNodeCount,
+                extractionLimitReached: nodes.length >= 900 || totalChars >= 60000
+              });
             })();
         """.trimIndent()
 
@@ -109,11 +163,32 @@ class OfflinePageTranslator {
                 val encoded = JSONTokener(raw ?: "null").nextValue() as? String
                     ?: throw IllegalStateException("Halaman tidak mengembalikan teks yang bisa diterjemahkan.")
                 val extractionMs = android.os.SystemClock.elapsedRealtime() - extractionStart
-                val sourceTexts = JSONArray(encoded)
+                val extractionData = org.json.JSONObject(encoded)
+                val sourceTexts = extractionData.getJSONArray("texts")
                 val count = sourceTexts.length()
+                val shadowRootCount = extractionData.optInt("shadowRootCount")
+                val shadowTextNodeCount = extractionData.optInt("shadowTextNodeCount")
+                val shadowVisibleTextNodeCount = extractionData.optInt("shadowVisibleTextNodeCount")
+                val shadowExcludedTextNodeCount = extractionData.optInt("shadowExcludedTextNodeCount")
+                val shadowHiddenTextNodeCount = extractionData.optInt("shadowHiddenTextNodeCount")
+                val shadowShortTextNodeCount = extractionData.optInt("shadowShortTextNodeCount")
+                val extractionLimitReached = extractionData.optBoolean("extractionLimitReached")
                 if (count == 0) {
                     val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
-                    onDiagnostics("LAPORAN DIAGNOSTIK TERJEMAHAN\\nTeks ditemukan: 0\\nModel: ${modelMs} ms\\nEkstraksi: ${extractionMs} ms\\nTotal: ${totalMs} ms")
+                    onDiagnostics(buildString {
+                        appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
+                        appendLine("Teks utama ditemukan: 0")
+                        appendLine("Open Shadow Root ditemukan: $shadowRootCount")
+                        appendLine("Node teks di Shadow DOM: $shadowTextNodeCount")
+                        appendLine("Node Shadow DOM yang terlihat dan layak diterjemahkan: $shadowVisibleTextNodeCount")
+                        appendLine("Node Shadow DOM dikecualikan: $shadowExcludedTextNodeCount")
+                        appendLine("Node Shadow DOM tersembunyi: $shadowHiddenTextNodeCount")
+                        appendLine("Node Shadow DOM terlalu pendek: $shadowShortTextNodeCount")
+                        appendLine("Batas ekstraksi tercapai: $extractionLimitReached")
+                        appendLine("Waktu persiapan model: ${modelMs} ms")
+                        appendLine("Waktu ekstraksi: ${extractionMs} ms")
+                        appendLine("Waktu total: ${totalMs} ms")
+                    })
                     onComplete(Result.success(0))
                     return@evaluateJavascript
                 }
@@ -177,7 +252,14 @@ class OfflinePageTranslator {
                         val report = buildString {
                             appendLine("LAPORAN DIAGNOSTIK TERJEMAHAN")
                             appendLine("Mode penerjemahan: 3 batch paralel")
-                            appendLine("Teks halaman: $count")
+                            appendLine("Teks halaman yang diekstrak: $count")
+                            appendLine("Open Shadow Root ditemukan: $shadowRootCount")
+                            appendLine("Node teks di Shadow DOM: $shadowTextNodeCount")
+                            appendLine("Node Shadow DOM yang terlihat dan layak diterjemahkan: $shadowVisibleTextNodeCount")
+                            appendLine("Node Shadow DOM dikecualikan: $shadowExcludedTextNodeCount")
+                            appendLine("Node Shadow DOM tersembunyi: $shadowHiddenTextNodeCount")
+                            appendLine("Node Shadow DOM terlalu pendek: $shadowShortTextNodeCount")
+                            appendLine("Batas ekstraksi tercapai: $extractionLimitReached")
                             appendLine("Cache terpakai: $cacheHits")
                             appendLine("Teks perlu diterjemahkan: ${uncached.size}")
                             appendLine("Jumlah batch: ${batches.size}")
