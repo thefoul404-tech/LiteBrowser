@@ -163,25 +163,42 @@ class OfflinePageTranslator {
                 if (!root || scannedRoots.has(root)) return;
                 scannedRoots.add(root);
                 try {
-                  const walker = root.ownerDocument
-                    ? root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-                    : root.createTreeWalker ? root.createTreeWalker(root, NodeFilter.SHOW_TEXT) : null;
-                  if (walker) {
-                    let node;
-                    while ((node = walker.nextNode())) {
-                      const value = node.nodeValue || "";
-                      const lower = value.toLowerCase();
-                      targetChecks.forEach(check => {
-                        if (!check.foundInPage && lower.includes(check.fragment.toLowerCase())) {
-                          check.foundInPage = true;
-                          check.sourceText = value.slice(0, 240);
-                          const index = nodes.indexOf(node);
-                          check.includedInExtraction = index >= 0;
-                          check.extractedIndex = index;
-                        }
-                      });
-                    }
+                  const doc = root.nodeType === 9 ? root : root.ownerDocument;
+                  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                  const allText = [];
+                  let node;
+                  while ((node = walker.nextNode())) {
+                    const value = node.nodeValue || "";
+                    allText.push({ node: node, value: value });
+                    targetChecks.forEach(check => {
+                      if (!check.foundInPage && value.toLowerCase().includes(check.fragment.toLowerCase())) {
+                        check.foundInPage = true;
+                        check.sourceText = value.slice(0, 240);
+                        const index = nodes.indexOf(node);
+                        check.includedInExtraction = index >= 0;
+                        check.extractedIndex = index;
+                      }
+                    });
                   }
+
+                  // Also search concatenated text because browsers/sites may split
+                  // one visible sentence across adjacent inline text nodes.
+                  const joined = allText.map(item => item.value).join("");
+                  targetChecks.forEach(check => {
+                    if (!check.foundInPage && joined.toLowerCase().includes(check.fragment.toLowerCase())) {
+                      check.foundInPage = true;
+                      check.sourceText = joined.slice(
+                        Math.max(0, joined.toLowerCase().indexOf(check.fragment.toLowerCase()) - 60),
+                        joined.toLowerCase().indexOf(check.fragment.toLowerCase()) + check.fragment.length + 120
+                      );
+                      const matching = allText.filter(item =>
+                        item.value.toLowerCase().includes(check.fragment.toLowerCase())
+                      );
+                      check.includedInExtraction = matching.length > 0 && matching.every(item => nodes.indexOf(item.node) >= 0);
+                      check.extractedIndex = matching.length === 1 ? nodes.indexOf(matching[0].node) : -1;
+                    }
+                  });
+
                   const elements = root.querySelectorAll ? root.querySelectorAll("*") : [];
                   for (const element of elements) {
                     if (element.shadowRoot) scanRoot(element.shadowRoot);
