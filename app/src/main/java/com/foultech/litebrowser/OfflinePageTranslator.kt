@@ -511,7 +511,9 @@ class OfflinePageTranslator {
     private fun normalizeMathematicalAlphanumeric(text: String): String {
         val result = StringBuilder(text.length)
         text.codePoints().forEach { codePoint ->
-            if (codePoint in 0x1D400..0x1D7FF) {
+            if (codePoint == 0x210E) {
+                result.append('h')
+            } else if (codePoint in 0x1D400..0x1D7FF) {
                 val symbol = String(Character.toChars(codePoint))
                 result.append(Normalizer.normalize(symbol, Normalizer.Form.NFKD))
             } else {
