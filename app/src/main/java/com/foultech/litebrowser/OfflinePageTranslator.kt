@@ -70,6 +70,10 @@ class OfflinePageTranslator {
               let shadowExcludedTextNodeCount = 0;
               let shadowHiddenTextNodeCount = 0;
               let shadowShortTextNodeCount = 0;
+              let iframeCount = 0;
+              let accessibleIframeCount = 0;
+              let inaccessibleIframeCount = 0;
+              const iframeDetails = [];
 
               function inspectShadowRoot(root) {
                 if (!root || visitedShadowRoots.has(root)) return;
@@ -129,13 +133,32 @@ class OfflinePageTranslator {
                   }
 
                   const frames = doc.querySelectorAll('iframe');
+                  iframeCount += frames.length;
                   for (const frame of frames) {
-                    if (nodes.length >= 900 || totalChars >= 60000) break;
                     try {
-                      if (frame.contentDocument) collectFromDocument(frame.contentDocument);
+                      const frameDoc = frame.contentDocument;
+                      if (frameDoc && frameDoc.documentElement) {
+                        accessibleIframeCount++;
+                        iframeDetails.push({
+                          accessible: true,
+                          url: frameDoc.location.href.slice(0, 180)
+                        });
+                        collectFromDocument(frameDoc);
+                      } else {
+                        inaccessibleIframeCount++;
+                        iframeDetails.push({
+                          accessible: false,
+                          url: (frame.getAttribute('src') || '(src kosong)').slice(0, 180)
+                        });
+                      }
                     } catch (_) {
-                      // Ignore inaccessible cross-origin frames.
+                      inaccessibleIframeCount++;
+                      iframeDetails.push({
+                        accessible: false,
+                        url: (frame.getAttribute('src') || '(tidak dapat dibaca)').slice(0, 180)
+                      });
                     }
+                    if (nodes.length >= 900 || totalChars >= 60000) break;
                   }
                 } catch (_) {
                   // A frame may navigate or become inaccessible during extraction.
@@ -220,7 +243,11 @@ class OfflinePageTranslator {
                 shadowExcludedTextNodeCount: shadowExcludedTextNodeCount,
                 shadowHiddenTextNodeCount: shadowHiddenTextNodeCount,
                 shadowShortTextNodeCount: shadowShortTextNodeCount,
-                extractionLimitReached: nodes.length >= 900 || totalChars >= 60000
+                extractionLimitReached: nodes.length >= 900 || totalChars >= 60000,
+                iframeCount: iframeCount,
+                accessibleIframeCount: accessibleIframeCount,
+                inaccessibleIframeCount: inaccessibleIframeCount,
+                iframeDetails: iframeDetails.slice(0, 12)
               });
             })();
         """.trimIndent()
@@ -241,6 +268,10 @@ class OfflinePageTranslator {
                 val shadowShortTextNodeCount = extractionData.optInt("shadowShortTextNodeCount")
                 val extractionLimitReached = extractionData.optBoolean("extractionLimitReached")
                 val targetChecks = extractionData.optJSONArray("targetChecks") ?: JSONArray()
+                val iframeCount = extractionData.optInt("iframeCount")
+                val accessibleIframeCount = extractionData.optInt("accessibleIframeCount")
+                val inaccessibleIframeCount = extractionData.optInt("inaccessibleIframeCount")
+                val iframeDetails = extractionData.optJSONArray("iframeDetails") ?: JSONArray()
                 if (count == 0) {
                     val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
                     onDiagnostics(buildString {
@@ -328,6 +359,14 @@ class OfflinePageTranslator {
                             appendLine("Node Shadow DOM tersembunyi: $shadowHiddenTextNodeCount")
                             appendLine("Node Shadow DOM terlalu pendek: $shadowShortTextNodeCount")
                             appendLine("Batas ekstraksi tercapai: $extractionLimitReached")
+                            appendLine("Jumlah iframe: $iframeCount")
+                            appendLine("Iframe dapat diakses: $accessibleIframeCount")
+                            appendLine("Iframe tidak dapat diakses: $inaccessibleIframeCount")
+                            for (frameIndex in 0 until iframeDetails.length()) {
+                                val frame = iframeDetails.optJSONObject(frameIndex) ?: continue
+                                appendLine("Iframe ${frameIndex + 1}: ${if (frame.optBoolean("accessible")) "dapat diakses" else "terbatas"}")
+                                appendLine("Sumber: ${frame.optString("url")}")
+                            }
                             appendLine("Cache terpakai: $cacheHits")
                             appendLine("Teks perlu diterjemahkan: ${uncached.size}")
                             appendLine("Jumlah batch: ${batches.size}")
