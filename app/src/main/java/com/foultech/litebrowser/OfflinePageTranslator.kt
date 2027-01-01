@@ -8,6 +8,7 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import org.json.JSONArray
 import org.json.JSONTokener
+import java.text.Normalizer
 
 /**
  * Translates visible page text in small batches and reuses translations
@@ -169,10 +170,14 @@ class OfflinePageTranslator {
 
               // Locate distinctive fragments from the two reported untranslated quotes.
               // This scans accessible text nodes without changing page content.
+              const normalizeForSearch = value => {
+                try { return value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase(); }
+                catch (_) { return value.toLowerCase(); }
+              };
               const targets = [
                 { label: "Kutipan pertama", fragment: "You could've keyed my fucking car" },
                 { label: "Kutipan kedua", fragment: "Eight months of pretending" }
-              ];
+              ].map(target => ({ ...target, normalizedFragment: normalizeForSearch(target.fragment) }));
               const targetChecks = targets.map(target => ({
                 label: target.label,
                 fragment: target.fragment,
@@ -194,7 +199,7 @@ class OfflinePageTranslator {
                     const value = node.nodeValue || "";
                     allText.push({ node: node, value: value });
                     targetChecks.forEach(check => {
-                      if (!check.foundInPage && value.toLowerCase().includes(check.fragment.toLowerCase())) {
+                      if (!check.foundInPage && normalizeForSearch(value).includes(check.normalizedFragment)) {
                         check.foundInPage = true;
                         check.sourceText = value.slice(0, 240);
                         const index = nodes.indexOf(node);
@@ -207,15 +212,14 @@ class OfflinePageTranslator {
                   // Also search concatenated text because browsers/sites may split
                   // one visible sentence across adjacent inline text nodes.
                   const joined = allText.map(item => item.value).join("");
+                  const normalizedJoined = normalizeForSearch(joined);
                   targetChecks.forEach(check => {
-                    if (!check.foundInPage && joined.toLowerCase().includes(check.fragment.toLowerCase())) {
+                    if (!check.foundInPage && normalizedJoined.includes(check.normalizedFragment)) {
                       check.foundInPage = true;
-                      check.sourceText = joined.slice(
-                        Math.max(0, joined.toLowerCase().indexOf(check.fragment.toLowerCase()) - 60),
-                        joined.toLowerCase().indexOf(check.fragment.toLowerCase()) + check.fragment.length + 120
-                      );
+                      const matchIndex = normalizedJoined.indexOf(check.normalizedFragment);
+                      check.sourceText = joined.slice(Math.max(0, matchIndex - 60), matchIndex + check.fragment.length + 120);
                       const matching = allText.filter(item =>
-                        item.value.toLowerCase().includes(check.fragment.toLowerCase())
+                        normalizeForSearch(item.value).includes(check.normalizedFragment)
                       );
                       check.includedInExtraction = matching.length > 0 && matching.every(item => nodes.indexOf(item.node) >= 0);
                       check.extractedIndex = matching.length === 1 ? nodes.indexOf(matching[0].node) : -1;
@@ -294,11 +298,14 @@ class OfflinePageTranslator {
 
                 val cacheStart = android.os.SystemClock.elapsedRealtime()
                 val originals = ArrayList<String>(count)
+                val translationInputs = ArrayList<String>(count)
                 val translated = arrayOfNulls<String>(count)
                 val uncached = ArrayList<Int>()
                 for (index in 0 until count) {
                     val source = sourceTexts.getString(index)
                     originals.add(source)
+                    val normalized = normalizeMathematicalAlphanumeric(source)
+                    translationInputs.add(normalized)
                     val cached = cache[source]
                     if (cached != null) translated[index] = cached else uncached.add(index)
                 }
@@ -412,7 +419,7 @@ class OfflinePageTranslator {
                         val batchIndex = nextBatchIndex++
                         val indices = batches[batchIndex]
                         inFlight++
-                        val batchText = indices.joinToString(separator) { originals[it] }
+                        val batchText = indices.joinToString(separator) { translationInputs[it] }
                         val batchStart = android.os.SystemClock.elapsedRealtime()
 
                         fun completeBatch(durationMs: Long) {
@@ -439,7 +446,7 @@ class OfflinePageTranslator {
                                     completeBatch(batchMs)
                                 } else {
                                     // Safe fallback for unusual model output that changes the separator.
-                                    translateIndividually(indices, originals, translated) {
+                                    translateIndividually(indices, originals, translationInputs, translated) {
                                         completeBatch(android.os.SystemClock.elapsedRealtime() - batchStart)
                                     }
                                 }
@@ -466,6 +473,7 @@ class OfflinePageTranslator {
     private fun translateIndividually(
         indices: List<Int>,
         originals: List<String>,
+        translationInputs: List<String>,
         translated: Array<String?>,
         onComplete: () -> Unit
     ) {
@@ -476,7 +484,7 @@ class OfflinePageTranslator {
                 return
             }
             val index = indices[position++]
-            translator.translate(originals[index])
+            translator.translate(translationInputs[index])
                 .addOnSuccessListener { result ->
                     val preserved = preserveBoundaryWhitespace(originals[index], result)
                     translated[index] = preserved
@@ -493,6 +501,24 @@ class OfflinePageTranslator {
      * Keep the exact leading/trailing whitespace from the source node so
      * adjacent inline elements (for example, bold labels) remain separated.
      */
+    /**
+     * Convert Unicode Mathematical Alphanumeric Symbols (for example 𝑌, 𝑜, 𝑢)
+     * to ordinary letters before translation. The original DOM node is retained,
+     * so its HTML styling (including italic) remains unchanged.
+     */
+    private fun normalizeMathematicalAlphanumeric(text: String): String {
+        val result = StringBuilder(text.length)
+        text.codePoints().forEach { codePoint ->
+            if (codePoint in 0x1D400..0x1D7FF) {
+                val symbol = String(Character.toChars(codePoint))
+                result.append(Normalizer.normalize(symbol, Normalizer.Form.NFKD))
+            } else {
+                result.appendCodePoint(codePoint)
+            }
+        }
+        return result.toString()
+    }
+
     private fun preserveBoundaryWhitespace(source: String, translatedText: String): String {
         val leading = source.takeWhile { it.isWhitespace() }
         val trailing = source.takeLastWhile { it.isWhitespace() }
