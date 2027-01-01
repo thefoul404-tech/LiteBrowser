@@ -175,8 +175,8 @@ class OfflinePageTranslator {
                 catch (_) { return value.toLowerCase(); }
               };
               const targets = [
-                { label: "Kutipan pertama", fragment: "You could've keyed my fucking car" },
-                { label: "Kutipan kedua", fragment: "Eight months of pretending" }
+                { label: "Kalimat yang dilaporkan", fragment: "I'm being terrible." },
+                { label: "Lanjutan kalimat", fragment: "Do-hyun would be so disappointed" }
               ].map(target => ({ ...target, normalizedFragment: normalizeForSearch(target.fragment) }));
               const targetChecks = targets.map(target => ({
                 label: target.label,
@@ -184,7 +184,9 @@ class OfflinePageTranslator {
                 foundInPage: false,
                 includedInExtraction: false,
                 extractedIndex: -1,
-                sourceText: ""
+                sourceText: "",
+                containingElements: "",
+                exclusionReason: "tidak ditemukan"
               }));
               const scannedRoots = new Set();
               function scanRoot(root) {
@@ -196,34 +198,52 @@ class OfflinePageTranslator {
                   const allText = [];
                   let node;
                   while ((node = walker.nextNode())) {
-                    const value = node.nodeValue || "";
-                    allText.push({ node: node, value: value });
-                    targetChecks.forEach(check => {
-                      if (!check.foundInPage && normalizeForSearch(value).includes(check.normalizedFragment)) {
-                        check.foundInPage = true;
-                        check.sourceText = value.slice(0, 240);
-                        const index = nodes.indexOf(node);
-                        check.includedInExtraction = index >= 0;
-                        check.extractedIndex = index;
-                      }
-                    });
+                    allText.push({ node: node, value: node.nodeValue || "" });
                   }
 
-                  // Also search concatenated text because browsers/sites may split
-                  // one visible sentence across adjacent inline text nodes.
+                  // Search concatenated text and map the match back to every
+                  // text node it spans, including sentences split by inline tags.
                   const joined = allText.map(item => item.value).join("");
                   const normalizedJoined = normalizeForSearch(joined);
                   targetChecks.forEach(check => {
-                    if (!check.foundInPage && normalizedJoined.includes(check.normalizedFragment)) {
-                      check.foundInPage = true;
-                      const matchIndex = normalizedJoined.indexOf(check.normalizedFragment);
-                      check.sourceText = joined.slice(Math.max(0, matchIndex - 60), matchIndex + check.fragment.length + 120);
-                      const matching = allText.filter(item =>
-                        normalizeForSearch(item.value).includes(check.normalizedFragment)
-                      );
-                      check.includedInExtraction = matching.length > 0 && matching.every(item => nodes.indexOf(item.node) >= 0);
-                      check.extractedIndex = matching.length === 1 ? nodes.indexOf(matching[0].node) : -1;
+                    if (check.foundInPage) return;
+                    const matchIndex = normalizedJoined.indexOf(check.normalizedFragment);
+                    if (matchIndex < 0) return;
+                    check.foundInPage = true;
+                    check.sourceText = joined.slice(Math.max(0, matchIndex - 60), matchIndex + check.fragment.length + 120);
+                    let offset = 0;
+                    const overlapping = [];
+                    for (const item of allText) {
+                      const normalizedValue = normalizeForSearch(item.value);
+                      const start = offset;
+                      const end = start + normalizedValue.length;
+                      if (end > matchIndex && start < matchIndex + check.normalizedFragment.length) {
+                        const parent = item.node.parentElement;
+                        const extractedIndex = nodes.indexOf(item.node);
+                        let reason = "masuk ekstraksi";
+                        if (extractedIndex < 0) {
+                          if (!parent) reason = "tanpa elemen induk";
+                          else if (parent.closest(excluded)) reason = "elemen dikecualikan: " + parent.closest(excluded).tagName;
+                          else if (parent.isContentEditable) reason = "contenteditable";
+                          else if (!parent.getClientRects().length) reason = "tersembunyi/tidak memiliki area tampilan";
+                          else if (item.value.trim().length < 2) reason = "node terlalu pendek";
+                          else reason = "tidak masuk daftar ekstraksi (perlu pemeriksaan lanjutan)";
+                        }
+                        overlapping.push({
+                          index: extractedIndex,
+                          tag: parent ? parent.tagName.toLowerCase() : "(tanpa parent)",
+                          className: parent && typeof parent.className === "string" ? parent.className.slice(0, 100) : "",
+                          reason: reason
+                        });
+                      }
+                      offset = end;
                     }
+                    check.includedInExtraction = overlapping.length > 0 && overlapping.every(item => item.index >= 0);
+                    check.extractedIndex = overlapping.length === 1 ? overlapping[0].index : -1;
+                    check.containingElements = overlapping.map(item =>
+                      item.tag + (item.className ? "." + item.className.replace(/\\s+/g, ".") : "")
+                    ).join(" | ").slice(0, 300);
+                    check.exclusionReason = overlapping.map(item => item.reason).filter((value, index, array) => array.indexOf(value) === index).join("; ");
                   });
 
                   const elements = root.querySelectorAll ? root.querySelectorAll("*") : [];
@@ -392,6 +412,8 @@ class OfflinePageTranslator {
                                 appendLine(target.optString("label"))
                                 appendLine("Ditemukan di halaman: $foundInPage")
                                 appendLine("Masuk ekstraksi: $included")
+                                appendLine("Elemen HTML: ${target.optString("containingElements", "(tidak diketahui)")}")
+                                appendLine("Alasan tidak masuk: ${target.optString("exclusionReason", "(tidak diketahui)")}")
                                 if (extractedIndex >= 0 && extractedIndex < translated.size) {
                                     appendLine("Hasil terjemahan: ${translated[extractedIndex] ?: "(kosong)"}")
                                 } else {
