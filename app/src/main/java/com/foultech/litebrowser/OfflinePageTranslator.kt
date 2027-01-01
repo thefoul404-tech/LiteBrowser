@@ -439,7 +439,8 @@ class OfflinePageTranslator {
                                 val pieces = batchResult.split(separator)
                                 if (pieces.size == indices.size) {
                                     indices.forEachIndexed { position, sourceIndex ->
-                                        val result = preserveBoundaryWhitespace(originals[sourceIndex], pieces[position])
+                                        val styledResult = preserveMathematicalItalicStyle(originals[sourceIndex], pieces[position])
+                                        val result = preserveBoundaryWhitespace(originals[sourceIndex], styledResult)
                                         translated[sourceIndex] = result
                                         cache[originals[sourceIndex]] = result
                                     }
@@ -486,7 +487,8 @@ class OfflinePageTranslator {
             val index = indices[position++]
             translator.translate(translationInputs[index])
                 .addOnSuccessListener { result ->
-                    val preserved = preserveBoundaryWhitespace(originals[index], result)
+                    val styledResult = preserveMathematicalItalicStyle(originals[index], result)
+                    val preserved = preserveBoundaryWhitespace(originals[index], styledResult)
                     translated[index] = preserved
                     cache[originals[index]] = preserved
                     next()
@@ -514,6 +516,29 @@ class OfflinePageTranslator {
                 result.append(Normalizer.normalize(symbol, Normalizer.Form.NFKD))
             } else {
                 result.appendCodePoint(codePoint)
+            }
+        }
+        return result.toString()
+    }
+
+    /**
+     * If the source uses Mathematical Italic Unicode letters, render the translated
+     * Latin letters in the same style so the visual emphasis is not lost.
+     */
+    private fun preserveMathematicalItalicStyle(source: String, translatedText: String): String {
+        val hasMathematicalItalic = source.codePoints().anyMatch { codePoint ->
+            codePoint in 0x1D434..0x1D467 || codePoint == 0x210E
+        }
+        if (!hasMathematicalItalic) return translatedText
+
+        val result = StringBuilder(translatedText.length)
+        translatedText.codePoints().forEach { codePoint ->
+            when (codePoint) {
+                in 0x41..0x5A -> result.appendCodePoint(0x1D434 + (codePoint - 0x41))
+                in 0x61..0x67 -> result.appendCodePoint(0x1D44E + (codePoint - 0x61))
+                0x68 -> result.appendCodePoint(0x210E)
+                in 0x69..0x7A -> result.appendCodePoint(0x1D44E + (codePoint - 0x61))
+                else -> result.appendCodePoint(codePoint)
             }
         }
         return result.toString()
