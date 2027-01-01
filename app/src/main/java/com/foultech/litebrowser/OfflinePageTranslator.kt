@@ -143,10 +143,60 @@ class OfflinePageTranslator {
               }
 
               collectFromDocument(document);
+
+              // Locate distinctive fragments from the two reported untranslated quotes.
+              // This scans accessible text nodes without changing page content.
+              const targets = [
+                { label: "Kutipan pertama", fragment: "You could've keyed my fucking car" },
+                { label: "Kutipan kedua", fragment: "Eight months of pretending" }
+              ];
+              const targetChecks = targets.map(target => ({
+                label: target.label,
+                fragment: target.fragment,
+                foundInPage: false,
+                includedInExtraction: false,
+                extractedIndex: -1,
+                sourceText: ""
+              }));
+              const scannedRoots = new Set();
+              function scanRoot(root) {
+                if (!root || scannedRoots.has(root)) return;
+                scannedRoots.add(root);
+                try {
+                  const walker = root.ownerDocument
+                    ? root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+                    : root.createTreeWalker ? root.createTreeWalker(root, NodeFilter.SHOW_TEXT) : null;
+                  if (walker) {
+                    let node;
+                    while ((node = walker.nextNode())) {
+                      const value = node.nodeValue || "";
+                      const lower = value.toLowerCase();
+                      targetChecks.forEach(check => {
+                        if (!check.foundInPage && lower.includes(check.fragment.toLowerCase())) {
+                          check.foundInPage = true;
+                          check.sourceText = value.slice(0, 240);
+                          const index = nodes.indexOf(node);
+                          check.includedInExtraction = index >= 0;
+                          check.extractedIndex = index;
+                        }
+                      });
+                    }
+                  }
+                  const elements = root.querySelectorAll ? root.querySelectorAll("*") : [];
+                  for (const element of elements) {
+                    if (element.shadowRoot) scanRoot(element.shadowRoot);
+                    if (element.tagName === "IFRAME") {
+                      try { if (element.contentDocument) scanRoot(element.contentDocument); } catch (_) {}
+                    }
+                  }
+                } catch (_) {}
+              }
+              scanRoot(document);
               window.__liteBrowserTranslationNodes = nodes;
               window.__liteBrowserTranslationOriginals = nodes.map(n => n.nodeValue);
               return JSON.stringify({
                 texts: nodes.map(n => n.nodeValue),
+                targetChecks: targetChecks,
                 shadowRootCount: shadowRootCount,
                 shadowTextNodeCount: shadowTextNodeCount,
                 shadowVisibleTextNodeCount: shadowVisibleTextNodeCount,
@@ -173,6 +223,7 @@ class OfflinePageTranslator {
                 val shadowHiddenTextNodeCount = extractionData.optInt("shadowHiddenTextNodeCount")
                 val shadowShortTextNodeCount = extractionData.optInt("shadowShortTextNodeCount")
                 val extractionLimitReached = extractionData.optBoolean("extractionLimitReached")
+                val targetChecks = extractionData.optJSONArray("targetChecks") ?: JSONArray()
                 if (count == 0) {
                     val totalMs = android.os.SystemClock.elapsedRealtime() - overallStart
                     onDiagnostics(buildString {
@@ -268,6 +319,22 @@ class OfflinePageTranslator {
                             appendLine("Waktu pemeriksaan cache: ${cacheMs} ms")
                             appendLine("Waktu memasukkan hasil: ${applyMs} ms")
                             appendLine("Waktu total: ${totalMs} ms")
+                            appendLine("")
+                            appendLine("PEMERIKSAAN KUTIPAN")
+                            for (targetIndex in 0 until targetChecks.length()) {
+                                val target = targetChecks.optJSONObject(targetIndex) ?: continue
+                                val extractedIndex = target.optInt("extractedIndex", -1)
+                                val foundInPage = target.optBoolean("foundInPage")
+                                val included = target.optBoolean("includedInExtraction")
+                                appendLine(target.optString("label"))
+                                appendLine("Ditemukan di halaman: $foundInPage")
+                                appendLine("Masuk ekstraksi: $included")
+                                if (extractedIndex >= 0 && extractedIndex < translated.size) {
+                                    appendLine("Hasil terjemahan: ${translated[extractedIndex] ?: "(kosong)"}")
+                                } else {
+                                    appendLine("Hasil terjemahan: tidak tersedia")
+                                }
+                            }
                             appendLine("")
                             appendLine("DURASI SETIAP BATCH")
                             batchDurations.forEachIndexed { index, duration ->
