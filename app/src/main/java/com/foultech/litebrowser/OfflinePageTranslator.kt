@@ -171,7 +171,7 @@ class OfflinePageTranslator {
               // Locate distinctive fragments from the two reported untranslated quotes.
               // This scans accessible text nodes without changing page content.
               const normalizeForSearch = value => {
-                try { return value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase(); }
+                try { return Array.from(value.normalize('NFKD')).filter(ch => { const cp = ch.codePointAt(0); return cp < 0x300 || cp > 0x36f; }).join('').toLowerCase(); }
                 catch (_) { return value.toLowerCase(); }
               };
               const targets = [
@@ -537,7 +537,15 @@ class OfflinePageTranslator {
                 result.append('h')
             } else if (codePoint in 0x1D400..0x1D7FF) {
                 val symbol = String(Character.toChars(codePoint))
-                result.append(Normalizer.normalize(symbol, Normalizer.Form.NFKD))
+                val decomposed = Normalizer.normalize(symbol, Normalizer.Form.NFKD)
+                decomposed.codePoints()
+                    .filter { cp ->
+                        val type = Character.getType(cp)
+                        type != Character.NON_SPACING_MARK.toInt() &&
+                            type != Character.COMBINING_SPACING_MARK.toInt() &&
+                            type != Character.ENCLOSING_MARK.toInt()
+                    }
+                    .forEach { cp -> result.appendCodePoint(cp) }
             } else {
                 result.appendCodePoint(codePoint)
             }
